@@ -435,4 +435,16 @@ body.present .sizes { display: none; }
 .brand-by { font: 11px var(--mono); color: var(--muted); text-decoration: none; margin-left: 4px; }
 .brand-by:hover { color: var(--text); text-decoration: underline; }
 a.btn-link { display: inline-flex; align-items: center; text-decoration: none; color: inherit; }
-@media (max-width: 860px) { .brand-by, #source { display: none; } }
+.gh-mark { width: 14px; height: 14px; fill: currentColor; margin-right: 6px; flex: none; }
+@media (max-width: 860px) {
+  .brand-by, .gh-label { display: none; }
+  #source { padding: 0 8px; }
+  #source .gh-mark { margin-right: 0; }
+}
+@media (max-width: 420px) {
+  .brand-name { white-space: nowrap; }
+  .dl-fmt { display: none; }
+  .actions { gap: 4px; }
+  .actions .btn { padding: 0 8px; }
+  #source { padding: 0 7px; }
+}

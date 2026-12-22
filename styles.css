@@ -430,3 +430,9 @@ body.present .sizes { display: none; }
   .layer-pick { height: 34px; }
   .mini.icon { width: 30px; height: 30px; }
 }
+
+/* ------------------------------------------------------------------ credit + source link */
+.brand-by { font: 11px var(--mono); color: var(--muted); text-decoration: none; margin-left: 4px; }
+.brand-by:hover { color: var(--text); text-decoration: underline; }
+a.btn-link { display: inline-flex; align-items: center; text-decoration: none; color: inherit; }
+@media (max-width: 860px) { .brand-by, #source { display: none; } }

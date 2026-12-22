@@ -6,7 +6,20 @@
   <title>Form Lab</title>
   <meta name="description" content="A parametric playground for geometric icons: layered primitives, boolean operations, symmetry, rounding, contour lines and cuts.">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M2 2H8A6 6 0 1 1 2 8Z' fill='%23111214'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="styles.css?v=0.5.3">
+  <link rel="canonical" href="https://builtresearch.ca/form-lab/">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Built Research">
+  <meta property="og:title" content="Form Lab: build geometric icons from simple shapes">
+  <meta property="og:description" content="Layer shapes, combine them, mirror, round, outline and cut. Free, in the browser, open source.">
+  <meta property="og:url" content="https://builtresearch.ca/form-lab/">
+  <meta property="og:image" content="https://builtresearch.ca/form-lab/og.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Form Lab: build geometric icons from simple shapes">
+  <meta name="twitter:description" content="Layer shapes, combine them, mirror, round, outline and cut. Free, in the browser, open source.">
+  <meta name="twitter:image" content="https://builtresearch.ca/form-lab/og.jpg">
+  <link rel="stylesheet" href="styles.css?v=0.5.4">
 </head>
 <body>
   <header class="bar">
@@ -14,11 +27,13 @@
       <svg class="brand-mark" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 2H8A6 6 0 1 1 2 8Z"/></svg>
       <span class="brand-name">Form Lab</span>
       <span class="brand-ver">v0.5</span>
+      <a class="brand-by" href="https://builtresearch.ca/">by Built Research</a>
     </div>
     <div class="actions">
       <span class="status" id="status" role="status" aria-live="polite"></span>
       <button type="button" class="btn" id="randomize" title="Random form">Randomize</button>
       <button type="button" class="btn" id="present" title="Presentation mode (P)">Present</button>
+      <a class="btn btn-link" id="source" href="https://github.com/built-research/form-lab" target="_blank" rel="noopener">Source</a>
       <span class="bar-sep" aria-hidden="true"></span>
       <button type="button" class="btn" id="reset">Reset</button>
       <button type="button" class="btn" id="copy">Copy SVG</button>
@@ -64,8 +79,8 @@
 
   <script src="vendor/paper-core.min.js"></script>
   <script src="vendor/paperjs-offset.min.js"></script>
-  <script src="geometry.js?v=0.5.3"></script>
-  <script src="app.js?v=0.5.3"></script>
-  <script src="present.js?v=0.5.3"></script>
+  <script src="geometry.js?v=0.5.4"></script>
+  <script src="app.js?v=0.5.4"></script>
+  <script src="present.js?v=0.5.4"></script>
 </body>
 </html>

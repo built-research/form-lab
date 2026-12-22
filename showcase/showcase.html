@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Form Lab showcase (X, 4:5)</title>
+<!--
+  Form Lab showcase video for X: 1080 x 1350 (4:5), about 23 s.
+  Every frame is a pure function of time: renderAt(seconds) drives the real app (scene 2)
+  and the real geometry engine (scenes 1, 3), so recording is frame-exact.
+  Open normally to watch it loop (scaled to fit the window); ?record = wait for the recorder.
+-->
+<style>
+  html, body { margin: 0; height: 100%; background: #0b0b0d; overflow: hidden; }
+  body { display: grid; place-items: center; font-family: "Segoe UI", "Inter", system-ui, sans-serif; color: #fff; }
+  #stage { position: relative; width: 1080px; height: 1350px; overflow: hidden; background: #0b0b0d; transform-origin: 50% 50%; flex: none; }
+  .mono { font-family: Consolas, "SF Mono", ui-monospace, monospace; }
+  .scene { position: absolute; inset: 0; opacity: 0; }
+  .fill { position: absolute; inset: 0; }
+  .grain { position: absolute; inset: 0; pointer-events: none; mix-blend-mode: overlay; opacity: .32; }
+  /* 1 hook */
+  #hook svg.form { position: absolute; inset: 0; }
+  .brand { position: absolute; left: 64px; top: 58px; display: flex; align-items: center; gap: 14px; font-size: 30px; font-weight: 600; letter-spacing: -0.01em; }
+  .brand svg { width: 30px; height: 30px; }
+  .tag { position: absolute; left: 64px; bottom: 70px; font-size: 26px; opacity: .85; }
+  /* 2 app */
+  #app { background: #e6e4dd; color: #111214; }
+  #appwin { position: absolute; left: 40px; top: 178px; width: 1000px; height: 1120px; border-radius: 12px; overflow: hidden; background: #f6f5f1;
+            box-shadow: 0 26px 70px rgba(17, 18, 20, .22), 0 0 0 1px rgba(17, 18, 20, .08); }
+  #appwin iframe { width: 1000px; height: 1120px; border: 0; display: block; }
+  .step { position: absolute; left: 44px; right: 44px; top: 52px; display: flex; align-items: baseline; gap: 22px; }
+  .step .n { font-size: 30px; opacity: .45; min-width: 54px; }
+  .step .t { font-size: 40px; font-weight: 600; letter-spacing: -0.02em; line-height: 1.12; }
+  /* 3 grid */
+  #grid { background: #0b0b0d; }
+  .tile { position: absolute; border-radius: 14px; overflow: hidden; }
+  .tile svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+  /* 4 end */
+  #end { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 30px; }
+  #end .mark { width: 120px; height: 120px; position: relative; }
+  #end .word { font-size: 140px; font-weight: 600; letter-spacing: -0.045em; line-height: 1; position: relative; }
+  #end .sub { font-size: 26px; letter-spacing: .04em; opacity: .8; position: relative; text-align: center; line-height: 1.6; }
+</style>
+</head>
+<body>
+<div id="stage">
+
+  <section class="scene" id="hook">
+    <div class="fill" id="hook-bg"></div>
+    <svg class="grain" width="1080" height="1350"><filter id="n1"><feTurbulence type="fractalNoise" baseFrequency=".85" numOctaves="2" seed="4" stitchTiles="stitch"/><feColorMatrix values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 1.4 -.25"/></filter><rect width="1080" height="1350" filter="url(#n1)"/></svg>
+    <svg class="form" viewBox="0 0 1080 1350" width="1080" height="1350">
+      <g id="hook-a"><path fill="#fff" fill-rule="evenodd"/></g>
+      <g id="hook-b"><path fill="#fff" fill-rule="evenodd"/></g>
+    </svg>
+    <div class="brand"><svg viewBox="0 0 16 16"><path d="M2 2H8A6 6 0 1 1 2 8Z" fill="#fff"/></svg><span id="hook-brand"></span></div>
+    <div class="tag mono" id="hook-tag"></div>
+  </section>
+
+  <section class="scene" id="app">
+    <div class="step"><div class="n mono" id="step-n"></div><div class="t" id="step-t"></div></div>
+    <div id="appwin"><iframe id="frame" src="../index.html?showcase=1" title="Form Lab"></iframe></div>
+  </section>
+
+  <section class="scene" id="grid"></section>
+
+  <section class="scene" id="end">
+    <div class="fill" id="end-bg"></div>
+    <svg class="grain" width="1080" height="1350"><filter id="n2"><feTurbulence type="fractalNoise" baseFrequency=".85" numOctaves="2" seed="9" stitchTiles="stitch"/><feColorMatrix values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 1.4 -.25"/></filter><rect width="1080" height="1350" filter="url(#n2)"/></svg>
+    <svg class="mark" viewBox="0 0 16 16"><path d="M2 2H8A6 6 0 1 1 2 8Z" fill="#fff"/></svg>
+    <div class="word" id="e-word"></div>
+    <div class="sub mono" id="e-sub"></div>
+  </section>
+
+</div>
+
+<script src="../vendor/paper-core.min.js"></script>
+<script src="../vendor/paperjs-offset.min.js"></script>
+<script src="../geometry.js"></script>
+<script>
+{
+  /* ---------------------------------------------------------------- text (edit freely) */
+  const TEXT = {
+    brand: 'Form Lab',
+    hookTag: 'every mark here is built from simple shapes',
+    end: 'Form Lab',
+    endSub: 'layers · booleans · symmetry<br>rounding · contour lines · cuts',
+    appDone: 'Done: a mark from three rectangles',
+  };
+
+  /* ---------------------------------------------------------------- timeline (seconds) */
+  const FPS = 30;
+  const W = 1080, H = 1350;
+  const T = { hook: [-1, 3.3], app: [3.0, 12.6], grid: [12.3, 20.4], end: [20.1, 24] };
+  const DURATION = 23.0;
+  const XF = 0.32;
+
+  const $ = (id) => document.getElementById(id);
+  const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+  const out = (t) => 1 - Math.pow(1 - t, 3);
+  const prog = (u, a, b) => clamp((u - a) / (b - a));
+
+  $('hook-brand').textContent = TEXT.brand;
+  $('hook-tag').textContent = TEXT.hookTag;
+  $('e-word').textContent = TEXT.end;
+  $('e-sub').innerHTML = TEXT.endSub;
+
+  // rich gradient fields (white marks sit on these)
+  const GRAD = {
+    violet: ['#2a0aa8', '#7b3cff', '#d1b3ff'],
+    cobalt: ['#050b5c', '#1630e6', '#5c7cff'],
+    acid: ['#16161a', '#3a3a40', '#a6dd3a'],
+    ember: ['#3a0005', '#d0230b', '#ffb347'],
+    sunset: ['#ff4d00', '#ff8a3d', '#ffd9b0'],
+    dusk: ['#100526', '#5b2a91', '#f2c94c'],
+    tide: ['#0b1747', '#5a46e0', '#f5c29b'],
+    coral: ['#e2412b', '#7a3df0', '#ff8a66'],
+    ink: ['#0d0e10', '#1d1e22', '#3a3c44'],
+  };
+  function gradCSS(g, a = 160) {
+    const [c1, c2, c3] = GRAD[g];
+    return `radial-gradient(120% 80% at 85% 100%, ${c3} 0%, transparent 62%), radial-gradient(90% 70% at 10% 0%, ${c1} 0%, transparent 70%), linear-gradient(${a}deg, ${c1}, ${c2})`;
+  }
+
+  let F = null;          // the app's API inside the frame
+  let forms = {};        // id -> { d, b }
+
+  /* ---------------------------------------------------------------- the marks (all ordinary Form Lab settings) */
+  function marks() {
+    const f = F.form;
+    const P = (id) => F.clone(F.PRESETS.find((p) => p.id === id).v);
+    const weave = P('weave');
+    return {
+      weaveline: Object.assign(F.clone(weave), { conOn: 1, conN: 1, conW: 6, conG: 3 }),
+      aperture: f([{ t: 'circle', w: 84, h: 84 }, { t: 'circle', w: 26, h: 26, op: 'subtract' }], { cutOn: 1, cutM: 'radial', cutN: 5, cutA: 90, cutW: 2, cutT: 8, round: 3 }),
+      origami: f([{ t: 'rect', w: 30, h: 30, r: 8, rot: 45, y: -22 }, { t: 'rect', w: 30, h: 30, r: 8, rot: 45, x: 11, y: -12, op: 'subtract' }], { sym: 'rot', symN: 5 }),
+      compass: f([{ t: 'rect', w: 80, h: 80, r: 22, rot: 45 }, { t: 'circle', w: 18, h: 18, op: 'subtract' }], { cutOn: 1, cutM: 'radial', cutN: 4, cutA: 0, cutW: 2, cutT: 18 }),
+      drop: f([{ t: 'circle', w: 64, h: 64, y: 8 }, { t: 'rect', w: 45, h: 45, r: 0, rot: 45, y: -10, op: 'union' }], { conOn: 1, conN: 3, conW: 7, conG: 3 }),
+      trefoil: Object.assign(P('soft'), { conOn: 1, conN: 2, conW: 6, conG: 3 }),
+      propeller: f([{ t: 'rect', w: 22, h: 48, r: 100, sk: 30, y: -22 }, { t: 'circle', w: 20, h: 20, op: 'subtract' }], { sym: 'rot', symN: 4, round: 3 }),
+      orbit: f([{ t: 'circle', w: 80, h: 80 }, { t: 'circle', w: 60, h: 60, op: 'subtract' }, { t: 'circle', w: 34, h: 34, x: 27, y: -27, op: 'subtract' }, { t: 'circle', w: 22, h: 22, x: 27, y: -27, op: 'union' }]),
+      chevrons: f([{ t: 'rect', w: 40, h: 14, r: 0, sk: 45, y: -9, rep: 'row', repN: 2, repG: 130 }, { t: 'rect', w: 40, h: 14, r: 0, sk: -45, y: 9, rep: 'row', repN: 2, repG: 130, op: 'union' }]),
+      bloom: P('petal'),
+      inlineplus: Object.assign(P('modules'), { conOn: 1, conN: 1, conW: 5, conG: 2.5 }),
+      shutter: P('shutter'),
+    };
+  }
+
+  const HOOK = [['weaveline', 'cobalt'], ['aperture', 'acid'], ['origami', 'violet'], ['drop', 'ember']];
+  const GRID = [
+    ['weaveline', 'cobalt'], ['origami', 'violet'], ['aperture', 'acid'],
+    ['drop', 'ember'], ['compass', 'tide'], ['trefoil', 'dusk'],
+    ['propeller', 'sunset'], ['orbit', 'coral'], ['inlineplus', 'ink'],
+    ['bloom', 'violet'], ['chevrons', 'cobalt'], ['shutter', 'ember'],
+  ];
+
+  function prepare() {
+    const E = window.FormEngine;
+    const M = marks();
+    Object.keys(M).forEach((k) => {
+      const g = E.compose(F.toSpec(Object.assign({}, M[k], { sel: 0, centre: 1 })));
+      forms[k] = { d: g.d, b: g.bounds };
+    });
+    buildGrid();
+    $('end-bg').style.background = gradCSS('violet', 170);
+  }
+
+  // place a form centred at (cx, cy) with its longest side = size px
+  function placeT(f, cx, cy, size, rot = 0, sc = 1) {
+    const s = (size / Math.max(f.b.w, f.b.h)) * sc;
+    return `translate(${cx} ${cy}) rotate(${rot}) scale(${s}) translate(${-(f.b.x + f.b.w / 2)} ${-(f.b.y + f.b.h / 2)})`;
+  }
+
+  /* ---------------------------------------------------------------- scene 1: hook */
+  function hookAt(u) {
+    const step = 0.82, morph = 0.38;
+    const i = Math.min(HOOK.length - 1, Math.floor(u / step));
+    const local = u - i * step;
+    const e = i === 0 ? 1 : ease(clamp(local / morph));
+    const [id, g] = HOOK[i];
+    const prev = i > 0 ? HOOK[i - 1] : null;
+    $('hook-bg').style.background = gradCSS(g);
+    $('hook-bg').style.opacity = '1';
+    const A = $('hook-a'), B = $('hook-b');
+    if (prev) {
+      const pf = forms[prev[0]];
+      A.querySelector('path').setAttribute('d', pf.d);
+      A.setAttribute('transform', placeT(pf, W / 2, 650, 520, -12 * e, 1 - 0.1 * e));
+      A.style.opacity = String(1 - e);
+    } else { A.style.opacity = '0'; }
+    const cf = forms[id];
+    B.querySelector('path').setAttribute('d', cf.d);
+    B.setAttribute('transform', placeT(cf, W / 2, 650, 520, 12 * (1 - e), 0.9 + 0.1 * e));
+    B.style.opacity = String(e);
+  }
+
+  /* ---------------------------------------------------------------- scene 2: the app builds the inline weave */
+  const WEAVE = [
+    { t: 'rect', w: 100, h: 17, r: 100, rot: 45 },
+    { t: 'rect', w: 104, h: 31, r: 100, rot: -45, op: 'subtract' },
+    { t: 'rect', w: 100, h: 17, r: 100, rot: -45, op: 'union' },
+  ];
+  const START = { t: 'rect', w: 60, h: 60, r: 12, rot: 0 };
+
+  function appAt(u) {
+    const L = (o) => F.layer(o);
+    const e1 = ease(prog(u, 0.7, 2.1));
+    const layers = [L({ t: 'rect', w: lerp(START.w, WEAVE[0].w, e1), h: lerp(START.h, WEAVE[0].h, e1), r: lerp(START.r, WEAVE[0].r, e1), rot: lerp(0, 45, e1) })];
+    let sel = 0, step = 0, focus = u > 0.6 && u < 2.3 ? ['L.w', 'L.h', 'L.r', 'L.rot'] : [];
+    if (u >= 2.5) {
+      const e = out(prog(u, 2.5, 3.6));
+      layers.push(L(Object.assign({}, WEAVE[1], { w: lerp(6, WEAVE[1].w, e), h: lerp(6, WEAVE[1].h, e) })));
+      sel = 1; step = 1; focus = u < 3.8 ? ['L.w', 'L.h'] : [];
+    }
+    if (u >= 4.1) {
+      const e = out(prog(u, 4.1, 5.2));
+      layers.push(L(Object.assign({}, WEAVE[2], { w: lerp(6, WEAVE[2].w, e), h: lerp(6, WEAVE[2].h, e) })));
+      sel = 2; step = 2; focus = u < 5.4 ? ['L.w', 'L.h'] : [];
+    }
+    const extra = {};
+    if (u >= 5.8) {
+      const e = ease(prog(u, 5.8, 6.8));
+      Object.assign(extra, { conOn: 1, conN: 1, conW: 6, conG: Math.max(0.6, 3 * e) });
+      step = 3; focus = u < 7.0 ? ['conN', 'conW', 'conG'] : [];
+    }
+    const s = F.form(layers, extra);
+    Object.assign(F.state, F.clone(s), { sel, fg: '#111214', bg: '#ecebe5', guides: 1 });
+    F.sync();
+    F.render(false);
+    const doc = $('frame').contentDocument;
+    const g = 1 - ease(prog(u, 7.6, 8.3));
+    ['guides', 'guides-knock', 'grid'].forEach((id) => { doc.getElementById(id).style.opacity = String(g); });
+    doc.body.classList.add('building');
+    doc.querySelectorAll('#recipe li').forEach((li) => li.classList.toggle('active', Number(li.dataset.step) === step && g > 0.5));
+    doc.querySelectorAll('.ctl, .group').forEach((c) => { c.style.outline = ''; });
+    focus.forEach((k) => {
+      const c = doc.getElementById('c-' + k.replace('.', '-'));
+      if (c) { const row = c.closest('.ctl'); row.style.outline = '2px solid #e85b2a'; row.style.outlineOffset = '3px'; row.style.borderRadius = '3px'; }
+    });
+    // keep the control being changed in view
+    const panel = doc.getElementById('panel');
+    const target = step === 3 ? doc.getElementById('group-contour') : doc.getElementById('group-layers');
+    panel.scrollTop += target.getBoundingClientRect().top - panel.getBoundingClientRect().top - 4;
+    // caption = the recipe line being built
+    const steps = F.recipe(F.state);
+    const cur = steps[Math.min(step, steps.length - 1)];
+    $('step-n').textContent = String(step + 1).padStart(2, '0');
+    $('step-t').textContent = u > 7.6 ? TEXT.appDone : cur.text;
+  }
+
+  /* ---------------------------------------------------------------- scene 3: the range */
+  const COLS = 3, ROWS = 4, M = 40, G = 20;
+  const TW = (W - 2 * M - (COLS - 1) * G) / COLS;
+  const TH = (H - 2 * M - (ROWS - 1) * G) / ROWS;
+  function buildGrid() {
+    const box = $('grid');
+    box.innerHTML = '';
+    GRID.forEach(([id, g], k) => {
+      const f = forms[id];
+      const t = document.createElement('div');
+      t.className = 'tile';
+      t.style.left = M + (k % COLS) * (TW + G) + 'px';
+      t.style.top = M + Math.floor(k / COLS) * (TH + G) + 'px';
+      t.style.width = TW + 'px';
+      t.style.height = TH + 'px';
+      t.style.background = gradCSS(g, 150 + (k * 23) % 60);
+      t.innerHTML =
+        `<svg class="grain" viewBox="0 0 ${TW} ${TH}"><filter id="g${k}"><feTurbulence type="fractalNoise" baseFrequency=".9" numOctaves="2" seed="${k + 2}" stitchTiles="stitch"/><feColorMatrix values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 1.4 -.25"/></filter><rect width="100%" height="100%" filter="url(#g${k})"/></svg>` +
+        `<svg viewBox="0 0 ${TW} ${TH}"><path fill="#fff" fill-rule="evenodd" d="${f.d}" transform="${placeT(f, TW / 2, TH / 2, Math.min(TW, TH) * 0.5)}"/></svg>`;
+      box.append(t);
+    });
+  }
+  function gridAt(u) {
+    $('grid').querySelectorAll('.tile').forEach((t, k) => {
+      const e = out(clamp((u - 0.1 - k * 0.09) / 0.5));
+      t.style.opacity = String(e);
+      t.style.transform = `translateY(${(1 - e) * 30}px) scale(${0.95 + 0.05 * e})`;
+    });
+  }
+
+  /* ---------------------------------------------------------------- compositing */
+  function vis(t, [a, b]) { return clamp((t - a) / XF) * clamp((b - t) / XF); }
+
+  let lastApp = -1;
+  function renderAt(t) {
+    const v = { hook: vis(t, T.hook), app: vis(t, T.app), grid: vis(t, T.grid), end: vis(t, T.end) };
+    Object.keys(v).forEach((k) => { $(k).style.opacity = String(v[k]); });
+    if (v.hook > 0) hookAt(clamp(t, 0, T.hook[1]));
+    if (v.app > 0) {
+      const u = clamp(t - T.app[0] - 0.25, 0, T.app[1] - T.app[0]);
+      if (u !== lastApp) { appAt(u); lastApp = u; }
+    }
+    if (v.grid > 0) gridAt(t - T.grid[0]);
+    const eu = clamp((t - T.end[0]) / 0.8);
+    $('end').style.transform = `translateY(${(1 - out(eu)) * 20}px)`;
+  }
+
+  /* ---------------------------------------------------------------- fit to any window (1:1 while recording) */
+  function fit() {
+    const k = Math.min(window.innerWidth / W, window.innerHeight / H, 1);
+    $('stage').style.transform = `scale(${k})`;
+  }
+  window.addEventListener('resize', fit);
+  fit();
+
+  /* ---------------------------------------------------------------- boot */
+  window.SHOWCASE = { FPS, DURATION, W, H, renderAt, ready: null };
+  window.SHOWCASE.ready = new Promise((resolve) => {
+    $('frame').addEventListener('load', () => {
+      const doc = $('frame').contentDocument;
+      const wait = () => {
+        F = $('frame').contentWindow.FormLab;
+        if (!F) { setTimeout(wait, 50); return; }
+        const st = doc.createElement('style');
+        st.textContent = '*,*::before,*::after{transition:none!important;animation:none!important} .panel{scrollbar-width:none} .panel::-webkit-scrollbar{display:none}';
+        doc.head.append(st);
+        prepare();
+        appAt(0);
+        renderAt(0);
+        resolve(true);
+      };
+      wait();
+    });
+  });
+
+  if (!/record/.test(location.search)) {
+    window.SHOWCASE.ready.then(() => {
+      const t0 = performance.now();
+      const loop = (now) => { renderAt(((now - t0) / 1000) % DURATION); requestAnimationFrame(loop); };
+      requestAnimationFrame(loop);
+    });
+  }
+}
+</script>
+</body>
+</html>

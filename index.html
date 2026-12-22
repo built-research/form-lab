@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Form Lab</title>
+  <meta name="description" content="A parametric playground for geometric icons: layered primitives, boolean operations, symmetry, rounding, contour lines and cuts.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M2 2H8A6 6 0 1 1 2 8Z' fill='%23111214'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="styles.css?v=0.5.3">
+</head>
+<body>
+  <header class="bar">
+    <div class="brand">
+      <svg class="brand-mark" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 2H8A6 6 0 1 1 2 8Z"/></svg>
+      <span class="brand-name">Form Lab</span>
+      <span class="brand-ver">v0.5</span>
+    </div>
+    <div class="actions">
+      <span class="status" id="status" role="status" aria-live="polite"></span>
+      <button type="button" class="btn" id="randomize" title="Random form">Randomize</button>
+      <button type="button" class="btn" id="present" title="Presentation mode (P)">Present</button>
+      <span class="bar-sep" aria-hidden="true"></span>
+      <button type="button" class="btn" id="reset">Reset</button>
+      <button type="button" class="btn" id="copy">Copy SVG</button>
+      <button type="button" class="btn btn-primary" id="download">Download SVG</button>
+    </div>
+  </header>
+
+  <main class="lab">
+    <section class="stage" aria-label="Canvas">
+      <div class="stage-inner">
+        <svg id="canvas" viewBox="-500 -500 1000 1000" role="img" aria-labelledby="canvas-title">
+          <title id="canvas-title">Generated form</title>
+          <defs>
+            <clipPath id="clip-form"><path id="clip-form-path" fill-rule="evenodd" clip-rule="evenodd"/></clipPath>
+            <pattern id="hatch-fg" patternUnits="userSpaceOnUse" width="9" height="9" patternTransform="rotate(45)">
+              <line x1="0" y1="0" x2="0" y2="9" stroke-width="1.2"/>
+            </pattern>
+            <pattern id="hatch-bg" patternUnits="userSpaceOnUse" width="9" height="9" patternTransform="rotate(45)">
+              <line x1="0" y1="0" x2="0" y2="9" stroke-width="1.2"/>
+            </pattern>
+          </defs>
+          <rect id="sheet" x="-500" y="-500" width="1000" height="1000"/>
+          <g id="grid" class="layer layer-grid"></g>
+          <path id="form-ghost" fill-rule="evenodd"/>
+          <path id="form" fill-rule="evenodd"/>
+          <image id="ref" preserveAspectRatio="xMidYMid meet" pointer-events="none" style="display:none"/>
+          <g id="guides"></g>
+          <g id="guides-knock" clip-path="url(#clip-form)"></g>
+          <g id="handles"></g>
+        </svg>
+      </div>
+      <div class="recipe-bar">
+        <button type="button" class="play" id="play" aria-pressed="false" title="Play the build">&#9654; Play</button>
+        <ol class="recipe" id="recipe" aria-label="Recipe"></ol>
+        <div class="sizes" id="sizes" title="How it looks at real icon sizes"></div>
+      </div>
+      <p class="caption" id="caption" aria-live="polite"></p>
+      <div class="hint" id="hint" aria-hidden="true"></div>
+    </section>
+
+    <aside class="panel" id="panel" aria-label="Properties"></aside>
+  </main>
+
+  <script src="vendor/paper-core.min.js"></script>
+  <script src="vendor/paperjs-offset.min.js"></script>
+  <script src="geometry.js?v=0.5.3"></script>
+  <script src="app.js?v=0.5.3"></script>
+  <script src="present.js?v=0.5.3"></script>
+</body>
+</html>

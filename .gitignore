@@ -1,0 +1,4 @@
+# rendered videos and posters stay on disk, not in git
+showcase/out/
+.DS_Store
+Thumbs.db

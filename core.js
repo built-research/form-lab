@@ -66,7 +66,7 @@
 
   /* ---------------------------------------------------------------- name */
   const W6 = [300, 400, 500, 600, 700, 800], W7 = [...W6, 900];
-  const FAM = { Geist: ['Geist', W7], Outfit: ['Outfit', W7], Archivo: ['Archivo', W7], 'Archivo Narrow': ['ArchivoNarrow', W7], 'Archivo Expanded': ['ArchivoExpanded', W7], 'Space Grotesk': ['SpaceGrotesk', W6.slice(0, 5)], Fraunces: ['Fraunces', W7], 'JetBrains Mono': ['JetBrainsMono', W6], 'Barlow Condensed': ['BarlowCondensed', W6], 'Instrument Serif': ['InstrumentSerif', [400]] };
+  const FAM = { Geist: ['Geist', W7], Outfit: ['Outfit', W7], Archivo: ['Archivo', W7], 'Archivo Narrow': ['ArchivoNarrow', W7], 'Archivo Expanded': ['ArchivoExpanded', W7], 'Mona Sans': ['MonaSans', W7], 'Space Grotesk': ['SpaceGrotesk', W6.slice(0, 5)], Fraunces: ['Fraunces', W7], 'JetBrains Mono': ['JetBrainsMono', W6], 'Barlow Condensed': ['BarlowCondensed', W6], 'Instrument Serif': ['InstrumentSerif', [400]] };
   const fonts = {}, asked = {}, hooks = { font: () => {} };
   const families = () => Object.keys(FAM).filter((f) => f !== 'Archivo Narrow');   // that one only feeds the width slider
   let stamp = 0;
@@ -82,7 +82,10 @@
     if (!asked[k]) asked[k] = fetch(`fonts/${FAM[f][0]}-${w}.ttf`).then((r) => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); }).then((b) => { putFont(k, b); hooks.font(); }).catch(() => { delete asked[k]; });
     return asked[k];
   }
-  function addFont(name, buf) { putFont(name + 400, buf); FAM[name] = ['', [400]]; asked[name + 400] = Promise.resolve(); }
+  const own = {};
+  // Where a page can load a font from: a file of ours, or the bytes the visitor added.
+  const fontSrc = (f, w) => own[f] || `fonts/${FAM[f][0]}-${w}.ttf`;
+  function addFont(name, buf) { own[name] = URL.createObjectURL(new Blob([buf])); putFont(name + 400, buf); FAM[name] = ['', [400]]; asked[name + 400] = Promise.resolve(); }
   // The font asked for, or the closest one already here while it loads.
   function getFont(f, w) {
     if (!FAM[f]) f = 'Geist';
@@ -495,8 +498,9 @@
     ['side', 'stack'].forEach((k) => { const q = l[k] || {}; o.logo[k] = { size: N(q.size, o.logo[k].size, 0, 4), gap: N(q.gap, o.logo[k].gap, 0, 3), al: oneOf(q.al, ['a', 'b', 'v', 'c'], 'b') }; });
     const f = l.free || {}; o.logo.free = { size: N(f.size, 0.3, 0.05, 4), x: N(f.x, 1.2, -20, 20), y: N(f.y, 0, -20, 20) };
     ['bg', 'icon', 'name'].forEach((k) => { if (isHex(c[k])) o.col[k] = c[k]; });
+    if (v.brand && window.Brand) o.brand = window.Brand.clean(v.brand, o);
     return o;
   }
 
-  window.Core = { U, layer, clone, STARTS, compose, chain, setChainWidth, setChainGap, hooks, families, weights, hasWidth, nearWeight, loadFont, addFont, word, cased, lockup, stackSize, paint, svg, GRIDS, gridById, variations, usable, nearDraft, randomIcon, edges, minimum, combos, contrast, fresh, clean, cleanIcon, fromLegacy, LEGACY };
+  window.Core = { U, layer, clone, STARTS, compose, chain, setChainWidth, setChainGap, hooks, families, weights, hasWidth, nearWeight, loadFont, addFont, fontSrc, word, cased, lockup, stackSize, paint, svg, GRIDS, gridById, variations, usable, nearDraft, randomIcon, edges, minimum, combos, contrast, fresh, clean, cleanIcon, fromLegacy, LEGACY };
 })();

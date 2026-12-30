@@ -220,6 +220,7 @@
     const bg = S().col.bg, ink = dark(bg) ? '#ffffff' : '#111214';
     cv.style.background = bg; cv.style.color = ink; cv.style.setProperty('--halo', bg);
     if (tab === 'mock') { cv.innerHTML = ''; mk.paint(); syncPanel(); return; }
+    if (tab === 'brand') { cv.innerHTML = ''; bk.paint(); syncPanel(); return; }
     cv.innerHTML = hatch() + ({ icon: drawIcon, name: drawName, logo: drawLogo }[tab])();
     syncPanel();
   }
@@ -438,7 +439,7 @@
     const old = $('fonterr'); if (old) old.remove();
     try {
       let nm = file.name.replace(/\.\w+$/, '').slice(0, 40); while (C.families().includes(nm)) nm += ' 2';
-      C.addFont(nm, await file.arrayBuffer()); S().name.font = nm; S().name.w = 400; S().name.nudge = {}; commit();
+      C.addFont(nm, await file.arrayBuffer()); if (tab === 'brand') { bk.data().hf = nm; bk.data().hw = 400; commit(); return; } S().name.font = nm; S().name.w = 400; S().name.nudge = {}; commit();
     } catch (x) { $('fonts').before(html('<p class="err" id="fonterr">This font file could not be read. Use a TTF, OTF or WOFF file.</p>')); }
   });
 
@@ -468,12 +469,12 @@
       sm.classList.toggle('col', r > 2.2);
     });
   }
-  function buildPanel() { const y = panel.scrollTop; binds = []; panel.replaceChildren(); ({ icon: panelIcon, name: panelName, logo: panelLogo, mock: () => mk.panel() }[tab])(); panel.scrollTop = y; }
+  function buildPanel() { const y = panel.scrollTop; binds = []; panel.replaceChildren(); ({ icon: panelIcon, name: panelName, logo: panelLogo, brand: () => bk.panel(), mock: () => mk.panel() }[tab])(); panel.scrollTop = y; }
   function syncPanel() { binds.forEach((b) => b()); }
 
   /* ------------------------------------------------------------ canvas tools */
   function buildTools() {
-    const t = $('tools'); t.hidden = tab === 'mock' || ui.board; $('mock').hidden = tab !== 'mock'; if (tab === 'mock') { mk.build(); return; } t.replaceChildren(sw('Measurements', () => ui.dims, (v) => { ui.dims = v; }));
+    const t = $('tools'); t.hidden = tab === 'mock' || tab === 'brand' || ui.board; $('mock').hidden = tab !== 'mock'; $('brand').hidden = tab !== 'brand'; if (tab === 'brand') return; if (tab === 'mock') { mk.build(); return; } t.replaceChildren(sw('Measurements', () => ui.dims, (v) => { ui.dims = v; }));
     t.append(sw('Blueprint', () => ui.blue, (v) => { ui.blue = v; }));
     if (tab === 'icon') {
       t.append(sw('Grid', () => ui.grid.on, (v) => { ui.grid.on = v; }));
@@ -511,7 +512,7 @@
     }));
   }
   function board() {
-    const b = $('board'); b.hidden = !ui.board; $('tools').hidden = ui.board || tab === 'mock'; if (!ui.board) return;
+    const b = $('board'); b.hidden = !ui.board; $('tools').hidden = ui.board || tab === 'mock' || tab === 'brand'; if (!ui.board) return;
     b.replaceChildren(html('<div class="bhead"><h2>Variations</h2><button class="btn" data-a="more">Show others</button><button class="btn" data-a="back">Back to canvas</button></div>'));
     b.querySelector('[data-a=back]').onclick = () => { ui.board = false; board(); draw(); };
     b.querySelector('[data-a=more]').onclick = board;
@@ -542,6 +543,7 @@
   dl.onclick = (e) => {
     e.stopPropagation(); const open = dm.hidden; closeMenus(); if (!open) return;
     const la = S().logo.arr, main = ['icon', 'name', 'all'].includes(la) ? 'side' : la;
+    if (tab === 'brand') { dm.replaceChildren(...bk.files().map(([t, x, fn]) => { const b = html(`<button class="mi" role="menuitem"><span>${esc(t)}</span><span>${x}</span></button>`); b.onclick = () => { closeMenus(); fn(); }; return b; })); dm.hidden = false; dl.setAttribute('aria-expanded', 'true'); return; }
     if (tab === 'mock') {
       const one = mk.now(), nm = (m) => `${slug()}-${m.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.png`;
       dm.replaceChildren(...(one ? [one] : mk.all()).map((m) => { const b = html(`<button class="mi" role="menuitem"><span>${esc(m.name)}</span><span>PNG</span></button>`); b.onclick = async () => { closeMenus(); save(await mk.png(m), nm(m)); }; return b; }));
@@ -651,13 +653,113 @@
     return { build, paint, panel: panel2, list, open, png, now: () => (at < 0 ? null : cur2()), all: () => list.filter((m) => m.img) };
   })();
 
+  /* ------------------------------------------------------------ brand pages */
+  const bk = (() => {
+    const B = window.Brand, root = $('brand'); let at = -1, key = '', showGrid = false, pal8 = [], ownLogo = null, n = 0, raf3 = 0, shots = null;
+    const pics = new Map();           // photos and drawings stay on this computer: page id -> { img, svg, imgs }
+    document.head.append(html(`<style>${B.CSS}</style>`));
+    const D = () => { const s = S(); if (!s.brand) s.brand = B.fresh(s); return s.brand; };
+    const list = () => D().sets[D().set], cur3 = () => list()[at];
+    const idOf = (p) => { if (!p.id) p.id = 'p' + (Date.now() % 1e8).toString(36) + (n++); return p.id; };
+    const full = (p) => ({ ...p, ...(p.k === 'use' && shots ? { imgs: shots } : {}), ...(pics.get(p.id) || {}) });
+
+    const loaded = {}, want = (f) => [...new Set([400, 500, 600, 700, 800, 900].map((w) => C.nearWeight(f, w)))];
+    const srcs = (f) => want(f).map((w) => [w, new URL(C.fontSrc(f, w), location.href).href]);
+    function fontReady(f) {
+      if (!loaded[f]) { loaded[f] = 1; Promise.all(srcs(f).map(([w, u]) => new FontFace(B.face(f), `url("${u}")`, { weight: String(w) }).load().then((x) => document.fonts.add(x)))).then(() => { loaded[f] = 2; key = ''; draw(); }, () => { delete loaded[f]; }); }
+      return loaded[f] === 2;
+    }
+    const faces = (f) => srcs(f).map(([w, u]) => `@font-face{font-family:"${B.face(f)}";font-weight:${w};src:url("${u}")}`).join('');
+    function logo(arr, pos) {
+      const own = ownLogo && ownLogo[arr === 'icon' ? 'icon' : 'logo'];
+      if (own) return `<svg viewBox="${own.vb.join(' ')}" preserveAspectRatio="${pos}"><g fill="currentColor">${own.body}</g></svg>`;
+      const s = S(), a = arr === 'icon' ? 'icon' : ['icon', 'name', 'all'].includes(s.logo.arr) ? 'side' : s.logo.arr;
+      return C.svg(s, { arr: a, col: { bg: '#ffffff', icon: 'currentColor', name: 'currentColor' }, attrs: ` preserveAspectRatio="${pos}"` });
+    }
+    const ratio = () => { const m = logo('logo', '').match(/viewBox="([^"]+)"/)[1].split(' ').map(Number); return m[2] / m[3]; };
+    function show(p, i, g) { return B.page(full(p), D(), { logo, no: p.k === 'cover' ? 0 : i + 1, grid: g, ratio: ratio(), min: ownLogo ? null : C.minimum(S()) }); }
+    function frame(p, i, w, g) { const [, W, H] = B.SIZES[D().size], k = w / W, f = html(`<span class="fr" style="width:${w}px;height:${H * k}px">${show(p, i, g)}</span>`); f.firstElementChild.style.transform = `scale(${k})`; return f; }
+
+    const NAMES = { cover: 'Cover', say: 'Statement', photo: 'Photo', plan: 'Drawing', logo: 'Logo', space: 'Space and size', dont: 'Do not', colour: 'Colour', tones: 'Lighter tones', type: 'Font', scale: 'Text sizes', grid: 'Grid', table: 'Table', use: 'In use' };
+    function mock3() {                // three mockups for the In use page
+      const ms = mk.all().filter((m) => m.id).slice(0, 5); if (ms.length < 5) return; const pick = [4, 0, 2].map((i) => ms[i]), c = document.createElement('canvas');
+      const s = C.clone(S()); s.col = { bg: '#ffffff', icon: D().pal.ink, name: D().pal.ink }; delete s.brand;
+      shots = pick.map((m) => { window.Mockup.render(c, s, m, 1200); return c.toDataURL('image/jpeg', 0.85); });
+    }
+    let mockKey = '';
+    function paint() {
+      if (![D().font, D().hf || D().font].map(fontReady).every(Boolean)) { if (!key) root.className = ''; return; }
+      if (!ownLogo && list().some((p) => p.k === 'use')) { const s = S(), k = JSON.stringify([s.icon, s.name, s.logo, D().pal.ink, mk.all().length]); if (k !== mockKey) { mockKey = k; mock3(); key = ''; } } else if (ownLogo && shots) { shots = null; mockKey = ''; key = ''; }
+      const now = JSON.stringify([S(), at, showGrid, view.w, view.h, stage.clientWidth, stage.clientHeight]); if (now === key) return; key = now;
+      if (at >= list().length) at = -1;
+      if (at < 0) {
+        root.className = 'gal'; const y = root.scrollTop; root.replaceChildren(...list().map((p, i) => { const b = html(`<button class="leaf"><span class="fr"></span><span>${i + 1}. ${NAMES[p.k]}</span></button>`); b.onclick = () => open(i); return b; }));
+        const w = root.firstElementChild ? root.firstElementChild.clientWidth : 250; [...root.children].forEach((b, i) => b.replaceChild(frame(list()[i], i, w, showGrid), b.firstElementChild)); root.scrollTop = y; return;
+      }
+      const [, W, H] = B.SIZES[D().size], w = Math.min(stage.clientWidth - 48, (stage.clientHeight - 104) * W / H), p = cur3();
+      root.className = 'one'; root.replaceChildren(html(`<div class="mbar"><button class="btn" data-a="all">All pages</button><b>${at + 1}. ${NAMES[p.k]}</b><button class="ib" data-a="-1" aria-label="Previous page"${at ? '' : ' disabled'}><svg viewBox="0 0 16 16"><path d="m10 3-5 5 5 5"/></svg></button><button class="ib" data-a="1" aria-label="Next page"${at < list().length - 1 ? '' : ' disabled'}><svg viewBox="0 0 16 16"><path d="m6 3 5 5-5 5"/></svg></button></div>`), html('<div class="bwrap"></div>'));
+      root.lastChild.append(frame(p, at, w, showGrid)); root.querySelectorAll('[data-a]').forEach((b) => { b.onclick = () => open(b.dataset.a === 'all' ? -1 : at + +b.dataset.a); });
+    }
+    function open(i) { at = i; key = ''; panel.scrollTop = 0; buildPanel(); draw(); }
+    const field = (label, k, rows) => { const f = html(`<label class="fld"><span>${label}</span><textarea rows="${rows}"></textarea></label>`), t = f.querySelector('textarea'); t.value = cur3()[k] || ''; t.oninput = () => { cur3()[k] = t.value; draw(); }; t.onchange = () => commit(true); return f; };
+    const pick = (label, opts, get, set) => { const s = html(`<select class="sel" aria-label="${label}">${opts.map(([v, t]) => `<option value="${esc(v)}"${v === get() ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select>`); s.onchange = () => { set(s.value); commit(); }; return s; };
+
+    function panelOne() {
+      const p = cur3(), vs = B.VAR[p.k];
+      let s = sec('Page', (() => { const b = html('<button class="btn mini">Delete page</button>'); b.disabled = list().length < 2; b.onclick = () => { list().splice(at, 1); at = -1; commit(); }; return b; })());
+      if (vs) { const l = html('<div class="lay"></div>'); vs.forEach((t, v) => { const b = html(`<button aria-pressed="${v === p.v}"></button>`); if (fontReady(D().font)) b.append(frame({ ...p, v }, at, 130, false)); b.append(t); b.onclick = () => { cur3().v = v; commit(); }; l.append(b); }); s.append(l); }
+      if (['cover', 'say', 'photo', 'plan', 'type'].includes(p.k)) { const r = row('Background', seg([['', 'Auto'], ['paper', 'White'], ['soft', 'Light'], ['main', 'Main'], ['ink', 'Black']], () => p.tone || '', (v) => { if (v) cur3().tone = v; else delete cur3().tone; draw(); }, '', 'Background')); r.style.gridTemplateColumns = '1fr'; r.style.marginTop = '12px'; s.append(r); }
+      s = sec('Text'); s.append(field('Title', 'title', 2)); s.append(field('Line below', 'sub', 2)); if (p.k === 'cover') s.append(field('Date', 'date', 1)); if (p.k === 'table') s.append(field('Rows (name | value | value, * for bold)', 'rows', 10)); if (['say', 'photo', 'table'].includes(p.k)) s.append(field('Notes (heading, text, then an empty line)', 'notes', 6)); if (p.k === 'plan') s.append(field('Facts (one per line, name: value)', 'facts', 4)); s.append(field('Note at the foot', 'foot', 1));
+      if ((p.k === 'cover' && (p.v === 1 || p.v === 2)) || p.k === 'photo') {
+        s = sec('Photo', (() => { const b = html(`<button class="btn mini">${(pics.get(p.id) || {}).img ? 'Change' : 'Add photo'}</button>`); b.onclick = () => $('pagefile').click(); return b; })());
+        if ((pics.get(p.id) || {}).img) [['px', 'Across'], ['py', 'Down']].forEach(([k, t]) => s.append(slider({ label: t, min: 0, max: 100, unit: '%', get: () => (cur3() && cur3()[k] != null ? cur3()[k] : 50), set: (v) => { cur3()[k] = v; } }))); s.append(html('<p class="hint">Photos stay on this computer. They are not saved in the link.</p>'));
+      }
+    }
+    function panelAll() {
+      const d = D(); let s = sec('Pages'); s.append(seg(Object.entries(B.SETS), () => D().set, (v) => { D().set = v; at = -1; setTimeout(commit); }, '', 'Pages'));
+      const sz = pick('Page size', Object.entries(B.SIZES).map(([k, v]) => [k, v[0]]), () => d.size, (v) => { D().size = v; }); s.append(row('Page size', sz));
+      const sh = html('<div class="adds"><button class="btn">Shuffle layouts</button><button class="btn">Add page</button></div>'); sh.children[0].onclick = () => { list().forEach((p) => { const c = B.VAR[p.k]; if (c) p.v = Math.floor(Math.random() * c.length); }); commit(); };
+      const kind = pick('Kind of page', [['photo', 'Photo'], ['say', 'Statement'], ['table', 'Table'], ['cover', 'Cover']], () => addKind, (v) => { addKind = v; }); sh.children[0].classList.add('wide'); s.append(sh.children[0], row('New page', kind));
+      sh.children[0].onclick = () => { const p = { k: addKind, v: 0, title: 'Title', sub: '', notes: '', ...(addKind === 'table' ? { rows: 'Item | Amount\nFirst | 10\n* Total | 10' } : {}) }; idOf(p); list().push(p); at = list().length - 1; commit(); }; s.append(sh);
+      s = sec('Fonts', (() => { const b = html('<button class="btn mini">Add your font</button>'); b.onclick = () => $('fontfile').click(); return b; })()); const fams = C.families().map((f) => [f, f]);
+      s.append(row('Titles', pick('Title font', [['', 'Same as text'], ...fams], () => d.hf, (v) => { D().hf = v; D().hw = C.nearWeight(v || D().font, D().hw); })), row('Text', pick('Text font', fams, () => d.font, (v) => { D().font = v; D().hw = C.nearWeight(D().hf || v, D().hw); })));
+      s.append(row('Title case', seg([[0, 'As typed'], [1, 'CAPITALS']], () => D().caps, (v) => { D().caps = +v; setTimeout(commit); }, '', 'Title case')));
+      const ws = C.weights(d.hf || d.font); if (ws.length > 1) s.append(slider({ label: 'Weight', min: ws[0], max: ws[ws.length - 1], step: 100, get: () => D().hw, set: (v) => { D().hw = C.nearWeight(D().hf || D().font, v); } }));
+      s = sec('Colours'); [['main', 'Main'], ['ink', 'Black'], ['soft', 'Light']].forEach(([k, label]) => {
+        const f = html(`<div class="f col"><span>${label}</span><input type="color" aria-label="${label} colour"><input type="text" maxlength="7" aria-label="${label} hex"></div>`), [p, t] = f.querySelectorAll('input'); p.oninput = () => { D().pal[k] = p.value; draw(); }; p.onchange = commit;
+        t.onchange = () => { const v = t.value.trim().replace('#', '').toLowerCase(); if (/^[0-9a-f]{6}$/.test(v)) { D().pal[k] = '#' + v; commit(); } else draw(); }; const b = () => { p.value = D().pal[k]; if (document.activeElement !== t) t.value = D().pal[k].slice(1).toUpperCase(); }; binds.push(b); b(); s.append(f);
+      });
+      if (!pal8.length) pal8 = B.palettes(8); const g = html('<div class="pals"></div>'), fill = () => g.replaceChildren(...pal8.map((q, i) => { const b = html(`<button aria-label="Colour set ${i + 1}"><i style="background:${q.main}"></i><i style="background:${q.ink}"></i><i style="background:${q.soft}"></i></button>`); b.onclick = () => { D().pal = { ...q }; commit(); }; return b; })); fill();
+      const sb = html('<button class="btn wide">Shuffle colours</button>'); sb.onclick = () => { pal8 = B.palettes(8); fill(); }; s.append(g, sb);
+      s = sec('Grid', (() => sw('Show', () => showGrid, (v) => { showGrid = v; key = ''; draw(); }, 'Show the grid'))());
+      [['c', 'Columns', 2, 24], ['r', 'Rows', 2, 24], ['m', 'Margin', 20, 160], ['g', 'Gap', 0, 60]].forEach(([k, label, min, max]) => s.append(slider({ label, min, max, step: 1, d: 0, get: () => D().grid[k], set: (v) => { D().grid[k] = Math.round(v); } })));
+      s = sec('Logo', (() => { const b = html(`<button class="btn mini">${ownLogo ? 'Use the Form Lab logo' : 'Use an SVG file'}</button>`); b.onclick = () => { if (ownLogo) { ownLogo = null; keep(); key = ''; buildPanel(); draw(); } else $('logofile').click(); }; return b; })()); if (bad) s.append(html(`<p class="err">${bad}</p>`));
+      s.append(html('<label class="fld"><span>Top line on every page</span><input maxlength="60"></label>')); const t = s.lastChild.querySelector('input'); t.value = d.doc; t.oninput = () => { D().doc = t.value; draw(); }; t.onchange = () => commit(true);
+    }
+    let bad = '', addKind = 'photo';
+    $('logofile').addEventListener('change', async (e) => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; const l = B.readLogo(await f.text()); bad = l ? '' : 'No shapes found in that file. Use an SVG with the letters turned into shapes.'; if (l) { ownLogo = { logo: l, icon: l }; keep(); } key = ''; buildPanel(); draw(); });
+    $('pagefile').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (!f || at < 0) return; const id = idOf(cur3()), r = new FileReader(); r.onload = () => { put(id, { img: r.result }); buildPanel(); commit(); }; r.readAsDataURL(f); });
+    const put = (id, o) => { pics.set(id, { ...(pics.get(id) || {}), ...o }); keep(); key = ''; draw(); };
+    // Logo file and photos are kept in this browser, so a reload does not lose them.
+    const db = (fn) => new Promise((ok, no) => { const r = indexedDB.open('formlab', 1); r.onupgradeneeded = () => r.result.createObjectStore('brand'); r.onerror = no; r.onsuccess = () => { const q = fn(r.result.transaction('brand', 'readwrite').objectStore('brand')); q.onsuccess = () => ok(q.result); q.onerror = no; }; });
+    let kt = 0, back = false; function keep() { if (!back || embed) return; clearTimeout(kt); kt = setTimeout(() => db((s) => s.put({ logo: ownLogo, pics: [...pics] }, 'own')).catch(() => {}), 150); }
+    db((s) => s.get('own')).then((o) => { back = true; if (!o) return; if (!ownLogo && o.logo) ownLogo = o.logo; (o.pics || []).forEach(([k, v]) => { if (!pics.has(k)) pics.set(k, v); }); key = ''; if (tab === 'brand') { buildPanel(); draw(); } }).catch(() => { back = true; });
+    function doc2(only) { const l = list().map((p, i) => show(p, i, false)); return B.sheet(only == null ? l : [l[only]], D(), [...new Set([D().font, D().hf || D().font])].map(faces).join(''), location.href); }
+    function pdf(only) {              // the browser's own print window saves the PDF
+      const f = document.createElement('iframe'); f.style.cssText = 'position:fixed;right:0;bottom:0;width:10px;height:10px;opacity:0;border:0'; f.srcdoc = doc2(only);
+      f.onload = async () => { const w = f.contentWindow; await w.document.fonts.ready; const was = document.title; const doc = D().doc || 'Brand', set = B.SETS[D().set].toLowerCase(); document.title = doc.toLowerCase().includes(set) ? doc : `${doc}, ${set}`; w.onafterprint = () => { document.title = was; setTimeout(() => f.remove(), 500); }; w.focus(); w.print(); }; document.body.append(f);
+    }
+    const files = () => [[B.SETS[D().set], 'PDF', () => pdf()]].concat(at >= 0 ? [['This page', 'PDF', () => pdf(at)]] : []);
+    return { paint, panel: () => (at < 0 || !cur3() ? panelAll() : panelOne()), open, files, put, idOf, doc: doc2, data: D, setLogo: (l) => { ownLogo = l; key = ''; draw(); }, ready: () => loaded[D().font] === 2 && loaded[D().hf || D().font] === 2 };
+  })();
+
   /* ------------------------------------------------------------ links and storage */
   const b64 = {
     enc: (o) => { let s = ''; new TextEncoder().encode(JSON.stringify(o)).forEach((c) => { s += String.fromCharCode(c); }); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); },
     dec: (s) => JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0)))),
   };
   const tidy = (v) => JSON.parse(JSON.stringify(v, (k, x) => (typeof x === 'number' ? Math.round(x * 1000) / 1000 : x)));
-  const STORE = 'formlab.v6', TABS = ['icon', 'name', 'logo', 'mock'];
+  const STORE = 'formlab.v6', TABS = ['icon', 'name', 'logo', 'mock', 'brand'];
   let hashT = 0;
   const link = () => '#t=' + tab + '&s=' + b64.enc({ v: 6, d: tidy(S()) });
   function remember() {
@@ -769,5 +871,5 @@
     all(); new ResizeObserver(draw).observe(stage);
     window.addEventListener('hashchange', () => { openLink(); commit(); all(); });
   });
-  window.FormLab = { mk, S, doc: () => doc, setTab, ui, draw, link };
+  window.FormLab = { mk, bk, S, doc: () => doc, setTab, ui, draw, link };
 })();

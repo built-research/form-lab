@@ -14,12 +14,12 @@
   const S = () => doc.v[doc.a];
   const cur = () => S().icon.layers[sel];
   let hist = [], hp = 0;
-  function commit() {
+  function commit(quiet) {          // quiet: keep the panel as it is, so a click that ends the typing still lands
     const j = JSON.stringify(doc);
     if (j === hist[hp]) return;
     hist.splice(++hp); hist.push(j);
     if (hist.length > 200) { hist.shift(); hp--; }
-    all();
+    if (quiet === true) { draw(); buildVersions(); $('undo').disabled = false; $('redo').disabled = true; remember(); } else all();
   }
   function go(d) { if (hp + d < 0 || hp + d >= hist.length) return; hp += d; doc = JSON.parse(hist[hp]); sel = Math.min(sel, S().icon.layers.length - 1); closeEdit(); all(); }
 
@@ -135,22 +135,23 @@
   function drawName() {
     const n = S().name; W = C.word(n);
     if (!W.ink.length) return '';
-    if (!drag) fit({ x: 0, y: W.y1, w: W.w, h: W.y2 - W.y1 }, [70, 60, 110, 84]);
+    if (!drag) fit({ x: 0, y: W.y1, w: W.w, h: W.y2 - W.y1 }, [W.lines.length > 1 ? 96 : 70, 60, 110, 84]);
     if (!drag) { const m = view.h * 0.42 / 100; if (view.k > m) { view.k = m; view.x = (view.w - W.w * m) / 2; view.y = view.h / 2 + W.h * m / 2; } }
     let o = '';
-    if (ui.dims) [0, -W.h].forEach((y) => { o += L(0, Y(y), view.w, Y(y), 0.22); });
+    if (ui.dims) W.lines.flatMap((l) => [l.y, l.y - l.h]).forEach((y) => { o += L(0, Y(y), view.w, Y(y), 0.22); });
     o += `<path d="${W.d}" transform="${T()}" fill="${S().col.name}"${ui.blue ? ' fill-opacity=".25"' : ''}/>`;
     if (ui.blue) o += rays(W.d, 1, 0, 0, 34);
     if (ui.dims) {
-      const y0 = Y(-W.h), h = W.h * view.k; let last = -1e9, low = 0;
+      const end = W.lines.length - 1; let last = -1e9, low = 0;
       W.ink.forEach((q, j) => {
-        if (!j) return;
-        const a = W.ink[j - 1], x1 = a.x + a.g.x2, x2 = q.x + q.g.x1, gx = x2 - x1;
-        o += zone('nudge', q.i, X(Math.min(x1, x2)), y0, Math.abs(gx) * view.k, h, 'hz');
-        const m = X((x1 + x2) / 2); low = m - last < 48 && !low ? 1 : 0; if (!low) last = m;
-        o += L(m, Y(0) + 4, m, Y(0) + (low ? 44 : 14), 0.3) + tag(m, Y(0) + (low ? 56 : 26), num(gx / 100, 2), '', (v) => { S().name.nudge[q.i] = (S().name.nudge[q.i] || 0) + v * 100 - gx; }, gx / 100);
+        if (!j || W.ink[j - 1].ln !== q.ln) { last = -1e9; low = 0; return; }
+        const a = W.ink[j - 1], l = W.lines[q.ln], x1 = a.x + a.g.x2 * a.k, x2 = q.x + q.g.x1 * q.k, gx = (x2 - x1) / q.k, up = q.ln !== end;
+        o += zone('nudge', q.i, X(Math.min(x1, x2)), Y(l.y - l.h), Math.max(Math.abs(x2 - x1) * view.k, 5), l.h * view.k, 'hz');
+        if (up && q.ln) return;          // a middle line: drag the gaps, no room for numbers
+        const m = X((x1 + x2) / 2), s1 = up ? -1 : 1, y0 = up ? Y(l.y - l.h) : Y(0); low = m - last < 48 && !low ? 1 : 0; if (!low) last = m;
+        o += L(m, y0 + 4 * s1, m, y0 + (low ? 44 : 14) * s1, 0.3) + tag(m, y0 + (low ? 56 : 26) * s1, num(gx / 100, 2), '', (v) => { S().name.nudge[q.i] = (S().name.nudge[q.i] || 0) + v * 100 - gx; }, gx / 100);
       });
-      o += vdim(Y(-W.h), Y(0), X(0) - 14, X(0) - 3, [num(W.h / 100, 2)], null, 0, -1);
+      W.lines.forEach((l) => { o += vdim(Y(l.y - l.h), Y(l.y), X(0) - 14, X(0) - 3, [num(l.h / 100, 2)], null, 0, -1); });
     }
     return o;
   }
@@ -218,6 +219,7 @@
     const r = stage.getBoundingClientRect(); view.w = r.width; view.h = r.height; region(0, 0, r.width, r.height); dims = [];
     const bg = S().col.bg, ink = dark(bg) ? '#ffffff' : '#111214';
     cv.style.background = bg; cv.style.color = ink; cv.style.setProperty('--halo', bg);
+    if (tab === 'mock') { cv.innerHTML = ''; mk.paint(); syncPanel(); return; }
     cv.innerHTML = hatch() + ({ icon: drawIcon, name: drawName, logo: drawLogo }[tab])();
     syncPanel();
   }
@@ -399,26 +401,34 @@
 
   function panelName() {
     let s = sec('Name'); const n = S().name;
-    const inp = html('<input class="nameinput" type="text" maxlength="28" spellcheck="false" aria-label="Name">'); inp.value = n.text;
+    const inp = html('<textarea class="nameinput" maxlength="40" spellcheck="false" aria-label="Name"></textarea>'); inp.value = n.text; const grow = () => { inp.rows = Math.min(3, inp.value.split('\n').length); }; grow();
+    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter' && inp.value.split('\n').length > 2) e.preventDefault(); });
     inp.addEventListener('input', () => {
-      const a = n.text, b = inp.value; let i = 0; while (i < a.length && a[i] === b[i]) i++;
+      const a = S().name.text, had = a.includes('\n'), b = inp.value.split('\n').slice(0, 3).join('\n'); if (b !== inp.value) inp.value = b; let i = 0; while (i < a.length && a[i] === b[i]) i++;
       Object.keys(S().name.nudge).forEach((k) => { if (+k >= i) delete S().name.nudge[k]; });
-      S().name.text = b; draw(); fontRows(); buildVersions();
+      S().name.text = b; grow(); if (had !== b.includes('\n')) linesPanel(); draw(); fontRows(); buildVersions();
     });
-    inp.addEventListener('change', commit); s.append(inp);
+    inp.addEventListener('change', () => commit(true)); s.append(inp, html('<p class="hint">Press Enter for a second line.</p>'));
     const sg = seg([['typed', 'As typed'], ['low', 'lower'], ['up', 'UPPER']], () => S().name.cs, (v) => { S().name.cs = v; }, '', 'Letter case'); sg.style.marginTop = '8px'; s.append(sg);
+    const lp = html('<div id="lines"></div>'); s.append(lp); linesPanel();
     s = sec('Font', (() => { const b = html('<button class="btn mini">Add your font</button>'); b.onclick = () => $('fontfile').click(); return b; })());
     s.append(html('<div class="fonts" id="fonts"></div>')); fontRows();
     s = sec('Letters');
     const ws = C.weights(n.font);
     if (ws.length > 1) s.append(slider({ label: 'Weight', min: ws[0], max: ws[ws.length - 1], step: 100, get: () => C.nearWeight(S().name.font, S().name.w), set: (v) => { S().name.w = C.nearWeight(S().name.font, v); } }));
+    if (C.hasWidth(n.font)) s.append(slider({ label: 'Width', min: 62, max: 125, unit: '%', get: () => S().name.wd || 100, set: (v) => { S().name.wd = v; } }));
     s.append(slider({ label: 'Spacing', min: -10, max: 60, get: () => S().name.track, set: (v) => { S().name.track = v; }, unit: '%' }));
-    s.append(row('Pairs', seg([['font', 'Font', 'Spacing built into the font'], ['even', 'Even', 'Even out the space between letters']], () => S().name.sp, (v) => { S().name.sp = v; S().name.nudge = {}; }, '', 'Letter pairs')));
+    s.append(row('Pairs', seg([['font', 'Font', 'Spacing built into the font'], ['even', 'Even', 'Even out the space between letters'], ['tight', 'Tight', 'The same small gap between every pair']], () => S().name.sp, (v) => { S().name.sp = v; S().name.nudge = {}; }, '', 'Letter pairs')));
+  }
+  function linesPanel() {
+    const p = $('lines'); if (!p) return; p.replaceChildren(); if (!S().name.text.includes('\n')) return;
+    const f = html('<div class="f wide"><span>Lines the same width</span></div>'), w = sw('', () => S().name.fit, (v) => { S().name.fit = v ? 1 : 0; }, 'Lines the same width'); w.style.justifySelf = 'end'; f.append(w);
+    p.append(f, slider({ label: 'Line gap', min: -20, max: 80, unit: '%', get: () => (S().name.lead == null ? 12 : S().name.lead), set: (v) => { S().name.lead = v; } }));
   }
   function fontRows() {
     const box = $('fonts'); if (!box) return; const n = S().name;
     box.replaceChildren(...C.families().map((f) => {
-      const w = C.word({ ...n, text: n.text.trim() || 'Name', font: f, w: C.nearWeight(f, n.w), nudge: {}, track: 0, sp: 'font' });
+      const w = C.word({ ...n, text: n.text.replace(/\s+/g, ' ').trim() || 'Name', fit: 0, font: f, w: C.nearWeight(f, n.w), nudge: {}, track: 0, sp: 'font' });
       const b = html(`<button class="font" aria-pressed="${f === n.font}"><svg viewBox="0 -104 ${Math.max(w.w, 900)} 134" preserveAspectRatio="xMinYMid meet" aria-hidden="true"><path d="${w.d}" fill="#111214"/></svg><span>${esc(f)}</span></button>`);
       b.onclick = () => { S().name.font = f; S().name.w = C.nearWeight(f, S().name.w); S().name.nudge = {}; commit(); }; return b;
     }));
@@ -440,6 +450,7 @@
     s = sec('Spacing');
     const x = (label, min, max, get, set) => slider({ label, min, max, step: 0.01, d: 2, unit: 'X', free: 1, get, set });
     if (a === 'side' || a === 'stack' || a === 'free') s.append(x('Name size', 0.08, 1.6, () => (S().logo.arr === 'stack' ? C.stackSize(S().logo, C.word(S().name)) : cfg().size), (v) => { cfg().size = v; }));
+    if (a === 'side') { const b = html('<button class="btn">Match icon height</button>'); b.onclick = () => { cfg().size = 100 / C.word(S().name).h; cfg().al = 'b'; commit(); }; s.append(b); }
     if (a === 'side' || a === 'stack') {
       s.append(x('Gap', 0, 1.5, () => cfg().gap, (v) => { cfg().gap = v; }));
       const sg = seg(a === 'side' ? [['a', 'Top'], ['b', 'Middle'], ['v', 'Visual', 'Line up by visual weight'], ['c', 'Bottom']] : [['a', 'Left'], ['b', 'Centre'], ['v', 'Visual', 'Line up by visual weight'], ['c', 'Right']], () => cfg().al, (v) => { cfg().al = v; }, '', 'Line up'); s.append(sg); sg.style.margin = '4px 0';
@@ -457,12 +468,12 @@
       sm.classList.toggle('col', r > 2.2);
     });
   }
-  function buildPanel() { const y = panel.scrollTop; binds = []; panel.replaceChildren(); ({ icon: panelIcon, name: panelName, logo: panelLogo }[tab])(); panel.scrollTop = y; }
+  function buildPanel() { const y = panel.scrollTop; binds = []; panel.replaceChildren(); ({ icon: panelIcon, name: panelName, logo: panelLogo, mock: () => mk.panel() }[tab])(); panel.scrollTop = y; }
   function syncPanel() { binds.forEach((b) => b()); }
 
   /* ------------------------------------------------------------ canvas tools */
   function buildTools() {
-    const t = $('tools'); t.replaceChildren(sw('Measurements', () => ui.dims, (v) => { ui.dims = v; }));
+    const t = $('tools'); t.hidden = tab === 'mock' || ui.board; $('mock').hidden = tab !== 'mock'; if (tab === 'mock') { mk.build(); return; } t.replaceChildren(sw('Measurements', () => ui.dims, (v) => { ui.dims = v; }));
     t.append(sw('Blueprint', () => ui.blue, (v) => { ui.blue = v; }));
     if (tab === 'icon') {
       t.append(sw('Grid', () => ui.grid.on, (v) => { ui.grid.on = v; }));
@@ -500,7 +511,7 @@
     }));
   }
   function board() {
-    const b = $('board'); b.hidden = !ui.board; $('tools').hidden = ui.board; if (!ui.board) return;
+    const b = $('board'); b.hidden = !ui.board; $('tools').hidden = ui.board || tab === 'mock'; if (!ui.board) return;
     b.replaceChildren(html('<div class="bhead"><h2>Variations</h2><button class="btn" data-a="more">Show others</button><button class="btn" data-a="back">Back to canvas</button></div>'));
     b.querySelector('[data-a=back]').onclick = () => { ui.board = false; board(); draw(); };
     b.querySelector('[data-a=more]').onclick = board;
@@ -531,6 +542,11 @@
   dl.onclick = (e) => {
     e.stopPropagation(); const open = dm.hidden; closeMenus(); if (!open) return;
     const la = S().logo.arr, main = ['icon', 'name', 'all'].includes(la) ? 'side' : la;
+    if (tab === 'mock') {
+      const one = mk.now(), nm = (m) => `${slug()}-${m.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.png`;
+      dm.replaceChildren(...(one ? [one] : mk.all()).map((m) => { const b = html(`<button class="mi" role="menuitem"><span>${esc(m.name)}</span><span>PNG</span></button>`); b.onclick = async () => { closeMenus(); save(await mk.png(m), nm(m)); }; return b; }));
+      dm.hidden = false; dl.setAttribute('aria-expanded', 'true'); return;
+    }
     dm.replaceChildren(...[['Logo', main, 'SVG'], ['Logo', main, 'PNG'], ['Stacked logo', 'stack', 'SVG'], ['Icon', 'icon', 'SVG'], ['Icon', 'icon', 'PNG'], ['Name', 'name', 'SVG'], ['Drawing on canvas', '', 'SVG']].filter((q) => !(q[1] === 'stack' && q[0] !== 'Logo' && main === 'stack')).map(([t, arr, x]) => {
       const b = html(`<button class="mi" role="menuitem"><span>${t}</span><span>${x}</span></button>`);
       b.onclick = () => { closeMenus(); if (!arr) return save(new Blob([drawing()], { type: 'image/svg+xml' }), slug() + '-drawing.svg'); const src = C.svg(S(), ui.dlbg ? { arr, bg: 1 } : { arr }), n = `${slug()}-${t.toLowerCase().replace(' ', '-')}.${x.toLowerCase()}`; if (x === 'SVG') save(new Blob([src], { type: 'image/svg+xml' }), n); else png(src, n); }; return b;
@@ -568,13 +584,80 @@
     s.append(html('<button class="btn wide">Black on white</button>')); s.lastChild.onclick = () => { S().col = { bg: '#ffffff', icon: '#111214', name: '#111214' }; commit(); };
   }
 
+  /* ------------------------------------------------------------ mockups */
+  const mk = (() => {
+    const M = window.Mockup, list = [], root = $('mock'); let at = -1, grab = null, raf2 = 0, sig = '', msg = '', shown = -2;
+    const add = (o) => Object.assign({ name: '', img: null, q: [[.3, .3], [.7, .3], [.7, .7], [.3, .7]], ar: 1.5, auto: true, arr: 'side', size: .6, x: .5, y: .5, turn: 0, fill: 0, light: 1, ink: 'logo' }, o);
+    M.SCENES.forEach(([id, name, o]) => {
+      const m = add({ name, id, auto: false, ...o }); list.push(m);
+      Promise.all([fetch(`scenes/${id}.json`).then((r) => r.json()), new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = `scenes/${id}.jpg`; })]).then(([j, i]) => { m.q = j[0].q; m.ar = j[0].ar; m.home = C.clone(m.q); m.img = i; sig = ''; if (tab === 'mock') { build(); paint(); } }).catch(() => { list.splice(list.indexOf(m), 1); if (tab === 'mock') build(); });
+    });
+    const cur2 = () => list[at];
+    function build() {
+      const key = at + '/' + list.map((m) => m.name + !!m.img).join() + msg; if (key === shown) return; shown = key; sig = '';
+      if (at < 0) {
+        root.className = 'gal'; root.replaceChildren(...list.map((m, i) => { const b = html(`<button class="shot"><canvas></canvas><span>${esc(m.name)}</span></button>`); b.onclick = () => open(i); return b; }));
+        const a = html(`<button class="shot addp"><span class="big">Add your photo</span><span>${msg ? esc(msg) : 'Or drop one here'}</span></button>`); a.onclick = () => $('photofile').click(); root.append(a);
+      } else {
+        root.className = 'one'; root.replaceChildren(html(`<div class="mbar"><button class="btn" data-a="all">All mockups</button><b>${esc(cur2().name)}</b></div>`), html('<div class="mwrap"><canvas></canvas><svg></svg></div>'));
+        root.querySelector('[data-a=all]').onclick = () => open(-1);
+      }
+    }
+    function open(i) { at = i; msg = ''; build(); buildPanel(); draw(); }
+    function paint() {
+      const now = JSON.stringify([S(), list.map((m) => ({ ...m, img: !!m.img })), at, view.w, view.h, !!grab]); if (now === sig) return; sig = now;
+      if (at < 0) {      // one picture per frame, so the page never stalls
+        const cs = [...root.querySelectorAll('.shot canvas')]; let i = 0; cancelAnimationFrame(raf2);
+        const step = () => { if (at >= 0 || i >= cs.length) return; if (list[i] && list[i].img) M.render(cs[i], S(), list[i], 640); i++; raf2 = requestAnimationFrame(step); }; step(); return;
+      }
+      const m = cur2(), c = root.querySelector('canvas'); if (!m.img) return;
+      M.render(c, S(), m, grab ? 760 : 1400);
+      const k = Math.min((view.w - 48) / c.width, (view.h - 104) / c.height), w = c.width * k, h = c.height * k, wrap = c.parentNode; wrap.style.width = w + 'px'; wrap.style.height = h + 'px';
+      const ok = M.convex(m.q), p = m.q.map(([x, y]) => [x * w, y * h]), sv = wrap.querySelector('svg'); sv.setAttribute('viewBox', `0 0 ${w} ${h}`);
+      sv.innerHTML = `<path d="M${p.map((q) => q.map(f1).join(' ')).join('L')}Z" class="quad${ok ? '' : ' bad'}"/>` + p.map((q, i) => `<circle cx="${f1(q[0])}" cy="${f1(q[1])}" r="18" fill="transparent" data-c="${i}"/><circle cx="${f1(q[0])}" cy="${f1(q[1])}" r="7" class="cor"/>`).join('');
+    }
+    root.addEventListener('pointerdown', (e) => {
+      if (at < 0) return; const c = e.target.closest('[data-c]'), q = e.target.closest('.quad'); if (!c && !q) return;
+      e.preventDefault(); const r = root.querySelector('.mwrap').getBoundingClientRect(); grab = { i: c ? +c.dataset.c : -1, sx: e.clientX, sy: e.clientY, r, q: C.clone(cur2().q), x: cur2().x, y: cur2().y }; root.setPointerCapture(e.pointerId);
+    });
+    root.addEventListener('pointermove', (e) => {
+      if (!grab) return; const m = cur2(), dx = (e.clientX - grab.sx) / grab.r.width, dy = (e.clientY - grab.sy) / grab.r.height;
+      if (grab.i >= 0) { m.q[grab.i] = [clamp(grab.q[grab.i][0] + dx, -.2, 1.2), clamp(grab.q[grab.i][1] + dy, -.2, 1.2)]; if (m.auto) m.ar = clamp(M.mean(m.q, m.img.naturalWidth, m.img.naturalHeight), .2, 5); }
+      else if (M.convex(m.q)) {          // drag the logo across its surface
+        const I = M.invert(M.homography(m.q)), at2 = (cx, cy) => { const X = (cx - grab.r.left) / grab.r.width, Y = (cy - grab.r.top) / grab.r.height, z = I[6] * X + I[7] * Y + I[8]; return [(I[0] * X + I[1] * Y + I[2]) / z, (I[3] * X + I[4] * Y + I[5]) / z]; }, a = at2(grab.sx, grab.sy), b = at2(e.clientX, e.clientY);
+        m.x = clamp(grab.x + b[0] - a[0], 0, 1); m.y = clamp(grab.y + b[1] - a[1], 0, 1); if (Math.abs(m.x - .5) < .012) m.x = .5; if (Math.abs(m.y - .5) < .012) m.y = .5;
+      }
+      draw();
+    });
+    const drop = () => { if (grab) { grab = null; sig = ''; draw(); } }; root.addEventListener('pointerup', drop); root.addEventListener('pointercancel', drop);
+    function take(f) {
+      if (!f) return; const im = new Image(), url = URL.createObjectURL(f);
+      im.onload = () => { const name = f.name.replace(/\.\w+$/, '').slice(0, 40); list.push(add({ name, own: true, img: im, ar: clamp(im.naturalWidth / im.naturalHeight, .2, 5) })); open(list.length - 1); };
+      im.onerror = () => { URL.revokeObjectURL(url); at = -1; msg = 'That file could not be opened. Use a JPG, PNG or WebP photo.'; build(); buildPanel(); draw(); }; im.src = url;
+    }
+    $('photofile').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; take(f); });
+    stage.addEventListener('dragover', (e) => { if (tab === 'mock') e.preventDefault(); }); stage.addEventListener('drop', (e) => { if (tab === 'mock') { e.preventDefault(); take(e.dataTransfer.files[0]); } });
+    function panel2() {
+      const m = cur2(); if (!m) { panelColour(); return; }
+      const f = (k, label, min, max, o) => slider(Object.assign({ label, min, max, step: .01, unit: '%', d: 0, get: () => cur2()[k] * 100, set: (v) => { cur2()[k] = v / 100; } }, { step: 1 }, o));
+      let s = sec('Layout'); s.append(seg([['side', A.side, 'Side by side'], ['stack', A.stack, 'Stacked'], ['free', A.free, 'Placed freely'], ['icon', A.icon, 'Icon only'], ['name', A.name, 'Name only']], () => m.arr, (v) => { m.arr = v; draw(); }, 'tall', 'Layout'));
+      s = sec('Placement'); s.append(f('size', 'Size', 5, 100), f('x', 'Across', 0, 100), f('y', 'Down', 0, 100), row('Turn', seg([[0, '0°'], [90, '90°'], [180, '180°'], [270, '270°']], () => m.turn, (v) => { m.turn = +v; draw(); }, '', 'Turn')));
+      s = sec('Surface'); s.append(slider({ label: 'Shape', min: .2, max: 5, step: .01, d: 2, get: () => cur2().ar, set: (v) => { cur2().ar = v; cur2().auto = false; } }));
+      s.append(f('light', 'Photo light', 0, 100)); const fl = sw('', () => m.fill, (v) => { m.fill = v ? 1 : 0; }, 'Fill with background colour'); fl.style.justifySelf = 'end'; const fr = html('<div class="f wide"><span>Fill with background colour</span></div>'); fr.append(fl); s.append(fr);
+      s = sec('Logo colour'); s.append(seg([['logo', 'As designed'], ['#111214', 'Black'], ['#ffffff', 'White']], () => m.ink, (v) => { m.ink = v; draw(); }, '', 'Logo colour'));
+      const b = html('<div class="adds"></div>'); if (m.home) { const h = html('<button class="btn">Reset corners</button>'); h.onclick = () => { m.q = C.clone(m.home); draw(); }; b.append(h); } if (m.own) { const h = html('<button class="btn">Remove photo</button>'); h.onclick = () => { URL.revokeObjectURL(m.img.src); list.splice(at, 1); open(-1); }; b.append(h); } if (b.children.length) panel.append(b);
+    }
+    const png = (m) => new Promise((ok) => { const c = document.createElement('canvas'); M.render(c, S(), m, 3000); c.toBlob(ok, 'image/png'); });
+    return { build, paint, panel: panel2, list, open, png, now: () => (at < 0 ? null : cur2()), all: () => list.filter((m) => m.img) };
+  })();
+
   /* ------------------------------------------------------------ links and storage */
   const b64 = {
     enc: (o) => { let s = ''; new TextEncoder().encode(JSON.stringify(o)).forEach((c) => { s += String.fromCharCode(c); }); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); },
     dec: (s) => JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0)))),
   };
   const tidy = (v) => JSON.parse(JSON.stringify(v, (k, x) => (typeof x === 'number' ? Math.round(x * 1000) / 1000 : x)));
-  const STORE = 'formlab.v6', TABS = ['icon', 'name', 'logo'];
+  const STORE = 'formlab.v6', TABS = ['icon', 'name', 'logo', 'mock'];
   let hashT = 0;
   const link = () => '#t=' + tab + '&s=' + b64.enc({ v: 6, d: tidy(S()) });
   function remember() {
@@ -686,5 +769,5 @@
     all(); new ResizeObserver(draw).observe(stage);
     window.addEventListener('hashchange', () => { openLink(); commit(); all(); });
   });
-  window.FormLab = { S, doc: () => doc, setTab, ui, draw, link };
+  window.FormLab = { mk, S, doc: () => doc, setTab, ui, draw, link };
 })();

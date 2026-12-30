@@ -65,15 +65,16 @@
   function setChainGap(s, j, raw) { const ch = chain(s); shiftFrom(s, ch, j, Math.max(raw, 0) - (ch[j].l - ch[j - 1].r)); }
 
   /* ---------------------------------------------------------------- name */
-  const W6 = [300, 400, 500, 600, 700, 800];
-  const FAM = { Geist: ['Geist', W6], Outfit: ['Outfit', W6], Archivo: ['Archivo', W6], 'Archivo Expanded': ['ArchivoExpanded', W6], 'Space Grotesk': ['SpaceGrotesk', W6.slice(0, 5)], Fraunces: ['Fraunces', W6], 'JetBrains Mono': ['JetBrainsMono', W6], 'Barlow Condensed': ['BarlowCondensed', W6], 'Instrument Serif': ['InstrumentSerif', [400]] };
+  const W6 = [300, 400, 500, 600, 700, 800], W7 = [...W6, 900];
+  const FAM = { Geist: ['Geist', W7], Outfit: ['Outfit', W7], Archivo: ['Archivo', W7], 'Archivo Narrow': ['ArchivoNarrow', W7], 'Archivo Expanded': ['ArchivoExpanded', W7], 'Space Grotesk': ['SpaceGrotesk', W6.slice(0, 5)], Fraunces: ['Fraunces', W7], 'JetBrains Mono': ['JetBrainsMono', W6], 'Barlow Condensed': ['BarlowCondensed', W6], 'Instrument Serif': ['InstrumentSerif', [400]] };
   const fonts = {}, asked = {}, hooks = { font: () => {} };
-  const families = () => Object.keys(FAM);
+  const families = () => Object.keys(FAM).filter((f) => f !== 'Archivo Narrow');   // that one only feeds the width slider
+  let stamp = 0;
   const weights = (f) => (FAM[f] || FAM.Geist)[1];
   function nearWeight(f, w) { return weights(f).reduce((a, b) => (Math.abs(b - w) < Math.abs(a - w) ? b : a)); }
   function putFont(k, buf) {
     const o = window.opentype.parse(buf), H = o.charToGlyph('H').getBoundingBox(), X = o.charToGlyph('x').getBoundingBox();
-    fonts[k] = { o, cap: H.y2 || o.unitsPerEm * 0.7, xh: X.y2 || o.unitsPerEm * 0.5, g: {} };
+    stamp++; fonts[k] = { o, cap: H.y2 || o.unitsPerEm * 0.7, xh: X.y2 || o.unitsPerEm * 0.5, g: {} };
   }
   function loadFont(f, w) {
     if (!FAM[f]) f = 'Geist';
@@ -90,6 +91,29 @@
     loadFont(f, w);
     const near = weights(f).filter((q) => fonts[f + q]).sort((a, b) => Math.abs(a - w) - Math.abs(b - w))[0];
     return fonts[near ? f + near : 'Geist600'];
+  }
+  // Archivo comes in three widths; anything between them is mixed point by point.
+  const WIDTHS = [[62, 'Archivo Narrow'], [100, 'Archivo'], [125, 'Archivo Expanded']], mixes = new Map();
+  const hasWidth = (f) => f === 'Archivo';
+  function wideFont(f, w, wd) {
+    if (!hasWidth(f) || Math.abs(wd - 100) < 0.2) return getFont(f, w);
+    w = nearWeight(f, w); const i = wd < 100 ? 0 : 1, [wa, fa] = WIDTHS[i], [wb, fb] = WIDTHS[i + 1], A = fonts[fa + w], B = fonts[fb + w];
+    if (!A || !B) { loadFont(fa, w); loadFont(fb, w); return getFont(f, w); }
+    const key = w + '/' + wd.toFixed(1); if (mixes.has(key)) return mixes.get(key);
+    const t = (wd - wa) / (wb - wa), mix = (a, b) => a + (b - a) * t, made = {};
+    const o = {
+      unitsPerEm: A.o.unitsPerEm,
+      charToGlyph(ch) {
+        if (made[ch]) return made[ch]; const ga = A.o.charToGlyph(ch), gb = B.o.charToGlyph(ch);
+        return (made[ch] = { ga, gb, advanceWidth: mix(ga.advanceWidth, gb.advanceWidth), getPath(x, y, size) {
+          const p = ga.getPath(0, 0, size), q = gb.getPath(0, 0, size), same = p.commands.length === q.commands.length && p.commands.every((c, j) => c.type === q.commands[j].type), r = new window.opentype.Path();
+          r.commands = p.commands.map((c, j) => { const d = same ? q.commands[j] : c, e = { type: c.type }; ['x', 'x1', 'x2'].forEach((n) => { if (n in c) e[n] = mix(c[n], d[n]) + x; }); ['y', 'y1', 'y2'].forEach((n) => { if (n in c) e[n] = mix(c[n], d[n]) + y; }); return e; });
+          return r;
+        } });
+      },
+      getKerningValue: (a, b) => mix(A.o.getKerningValue(a.ga, b.ga), B.o.getKerningValue(a.gb, b.gb)),
+    };
+    const F = { o, cap: mix(A.cap, B.cap), xh: mix(A.xh, B.xh), g: {} }; if (mixes.size > 90) mixes.clear(); mixes.set(key, F); return F;
   }
   // One glyph with its cap height set to 100, plus how far its ink sits from each side at 24 heights.
   const ROWS = 24;
@@ -123,30 +147,55 @@
     return sum / ROWS;
   }
   const cased = (n) => (n.cs === 'up' ? n.text.toUpperCase() : n.cs === 'low' ? n.text.toLowerCase() : n.text);
-  /* Letters laid on a baseline at y = 0, cap height 100. */
-  function word(n) {
-    const F = getFont(n.font, n.w), txt = cased(n), out = [];
-    let pen = 0, prev = null;
-    [...txt].forEach((ch, i) => {
+  // The least open space between two letters, looking a little up and down so diagonals don't collide.
+  function closest(a, b) {
+    let m = Infinity;
+    for (let i = 0; i < ROWS; i++) for (let j = Math.max(0, i - 1); j <= Math.min(ROWS - 1, i + 1); j++) if (isFinite(a.R[i]) && isFinite(b.L[j])) m = Math.min(m, b.L[j] - a.R[i]);
+    return isFinite(m) ? m : b.x1 - a.x2;
+  }
+  function lay(chars, F, n) {
+    const out = []; let pen = 0, prev = null;
+    chars.forEach(([i, ch]) => {
       const g = glyph(F, ch);
       if (prev) {
-        const nud = (n.nudge[i] || 0) + n.track;
-        if (n.sp === 'even' && prev.g.ink && g.ink) pen = prev.x + prev.g.x2 + Math.max(27 - openness(prev.g, g), -14) + nud - g.x1;
+        const nud = (n.nudge[i] || 0) + n.track, both = prev.g.ink && g.ink;
+        if (n.sp === 'even' && both) pen = prev.x + prev.g.x2 + Math.max(27 - openness(prev.g, g), -14) + nud - g.x1;
+        else if (n.sp === 'tight' && both) pen = prev.x - closest(prev.g, g) + 5.5 + nud;
+        else if (n.sp === 'tight') pen = prev.x + (prev.g.ink ? prev.g.x2 : 24) + nud - (g.ink ? g.x1 : 0);
         else pen = prev.x + prev.g.adv + F.o.getKerningValue(prev.g.gl, g.gl) / F.cap * 100 + nud;
       }
-      prev = { ch, g, i, x: pen };
-      out.push(prev);
+      prev = { ch, g, i, x: pen }; out.push(prev);
     });
-    const ink = out.filter((q) => q.g.ink);
-    const x0 = ink.length ? Math.min(...ink.map((q) => q.x + q.g.x1)) : 0, x1 = ink.length ? Math.max(...ink.map((q) => q.x + q.g.x2)) : 0;
-    const top = /[A-Z0-9À-ÞbdfhklßtŁ&]/.test(txt) ? 100 : F.xh / F.cap * 100;
+    const ink = out.filter((q) => q.g.ink), x0 = ink.length ? Math.min(...ink.map((q) => q.x + q.g.x1)) : 0, x1 = ink.length ? Math.max(...ink.map((q) => q.x + q.g.x2)) : 0;
     out.forEach((q) => { q.x -= x0; });
-    return {
-      letters: out, ink, w: x1 - x0, h: top,
-      y1: Math.min(-top, ...ink.map((q) => q.g.y1)), y2: Math.max(0, ...ink.map((q) => q.g.y2)),
-      d: ink.map((q) => q.g.gl.getPath(q.x, 0, q.g.size).toPathData(2)).join(''),
-      ld: (q) => q.g.gl.getPath(q.x, 0, q.g.size).toPathData(2),
-    };
+    return { out, ink, w: x1 - x0, F };
+  }
+  /* The name, cap height 100, with the last line standing on y = 0.
+     "Same width" widens the shorter lines with the font itself where it can; what is left over goes into size. */
+  let lastKey = '', lastWord = null;
+  function word(n) {
+    const key = JSON.stringify(n) + stamp; if (key === lastKey) return lastWord;
+    const wd = n.wd || 100, rows = [[]]; [...cased(n)].forEach((ch, i) => { if (ch === '\n') rows.push([]); else rows[rows.length - 1].push([i, ch]); });
+    const base = wideFont(n.font, n.w, wd), lines = rows.map((r) => lay(r, base, n)).filter((l, i, a) => l.ink.length || a.length === 1), W0 = Math.max(...lines.map((l) => l.w));
+    lines.forEach((l, i) => {
+      l.k = 1; if (!n.fit || lines.length < 2 || !l.w || l.w > W0 - 0.01) return;
+      const chars = l.out.map((q) => [q.i, q.ch]);
+      if (hasWidth(n.font)) {
+        let lo = wd, hi = 125; for (let j = 0; j < 9; j++) { const m = Math.round((lo + hi) * 5) / 10; if (lay(chars, wideFont(n.font, n.w, m), n).w <= W0) lo = m; else hi = m; }
+        l = lines[i] = lay(chars, wideFont(n.font, n.w, lo), n);
+      }
+      l.k = W0 / l.w;
+    });
+    let y = 0; const lead = n.lead == null ? 12 : n.lead;
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const l = lines[i], low = l.ink.length ? Math.max(...l.ink.map((q) => q.g.y2)) * l.k : 0;
+      l.h = (l.out.some((q) => /[A-Z0-9À-ÞbdfhklßtŁ&]/.test(q.ch)) ? 100 : l.F.xh / l.F.cap * 100) * l.k;
+      if (i < lines.length - 1) y -= lines[i + 1].h + lead + (low > 6 ? low : 0);
+      l.y = y; l.out.forEach((q) => { q.x *= l.k; q.k = l.k; q.y = y; q.ln = i; });
+    }
+    const out = lines.flatMap((l) => l.out), ink = lines.flatMap((l) => l.ink), ld = (q) => q.g.gl.getPath(q.x, q.y, q.g.size * q.k).toPathData(2), h = lines[0].h - lines[0].y;
+    lastKey = key;
+    return (lastWord = { letters: out, ink, lines, w: Math.max(...lines.map((l) => l.w * l.k)), h, y1: Math.min(-h, ...ink.map((q) => q.y + q.g.y1 * q.k)), y2: Math.max(0, ...ink.map((q) => q.y + q.g.y2 * q.k)), d: ink.map(ld).join(''), ld });
   }
 
   /* ---------------------------------------------------------------- logo: X = icon height = 100 */
@@ -359,7 +408,7 @@
     const bx = { x: 0, y: W.y1, w: W.w, h: W.y2 - W.y1 };
     let px = 8, mm = 2;
     if (L.show.icon) { const t = thinnest(g.d, g.bounds, 'evenodd') * L.k / L.ink.h; hs.push(t); }
-    if (L.show.name) { hs.push(thinnest(W.d, bx, 'nonzero') * L.ns / L.ink.h); const l = L.nm.h / L.ink.h; px = Math.max(px, 5 / l); mm = Math.max(mm, 1.2 / l); }
+    if (L.show.name) { hs.push(thinnest(W.d, bx, 'nonzero') * L.ns / L.ink.h); const l = Math.min(...W.lines.map((q) => q.h)) * L.ns / L.ink.h; px = Math.max(px, 5 / l); mm = Math.max(mm, 1.2 / l); }
     const t = Math.max(Math.min(...hs), 1e-4);
     return { px: Math.ceil(Math.max(px, 1 / t)), mm: Math.ceil(Math.max(mm, 0.2 / t) * 2) / 2 };
   }
@@ -433,15 +482,15 @@
   }
   const fresh = () => ({
     icon: clone(STARTS[0].v),
-    name: { text: 'Tidewell', cs: 'typed', font: 'Geist', w: 600, track: 0, sp: 'font', nudge: {} },
+    name: { text: 'Tidewell', cs: 'typed', font: 'Geist', w: 600, track: 0, sp: 'font', nudge: {}, wd: 100, fit: 0, lead: 12 },
     logo: { arr: 'side', side: { size: 0.62, gap: 0.3, al: 'b' }, stack: { size: 0, gap: 0.22, al: 'b' }, free: { size: 0.3, x: 1.2, y: 0 }, clear: 0.5, sides: 'icon' },
     col: { bg: '#ffffff', icon: '#111214', name: '#111214' },
   });
   function clean(v) {
     const o = fresh(); if (!v || typeof v !== 'object') return o;
     o.icon = cleanIcon(v.icon); const n = v.name || {}, l = v.logo || {}, c = v.col || {};
-    o.name = { text: String(n.text == null ? 'Tidewell' : n.text).slice(0, 28), cs: oneOf(n.cs, ['typed', 'low', 'up'], 'typed'), font: families().includes(n.font) ? n.font : 'Geist', w: N(n.w, 600, 100, 900), track: N(n.track, 0, -30, 200), sp: oneOf(n.sp, ['font', 'even'], 'font'), nudge: {} };
-    Object.keys(n.nudge || {}).slice(0, 28).forEach((k) => { if (/^\d{1,2}$/.test(k)) o.name.nudge[k] = N(n.nudge[k], 0, -200, 500); });
+    o.name = { text: String(n.text == null ? 'Tidewell' : n.text).replace(/\r/g, '').split('\n').slice(0, 3).join('\n').slice(0, 40), wd: N(n.wd, 100, 62, 125), fit: n.fit ? 1 : 0, lead: N(n.lead, 12, -20, 120), cs: oneOf(n.cs, ['typed', 'low', 'up'], 'typed'), font: families().includes(n.font) ? n.font : 'Geist', w: N(n.w, 600, 100, 900), track: N(n.track, 0, -30, 200), sp: oneOf(n.sp, ['font', 'even', 'tight'], 'font'), nudge: {} };
+    Object.keys(n.nudge || {}).slice(0, 40).forEach((k) => { if (/^\d{1,2}$/.test(k)) o.name.nudge[k] = N(n.nudge[k], 0, -200, 500); });
     o.logo.arr = oneOf(l.arr, ['all', 'side', 'stack', 'free', 'icon', 'name'], 'side'); o.logo.clear = N(l.clear, 0.5, 0, 2); o.logo.sides = oneOf(l.sides, ['icon', 'even'], 'icon');
     ['side', 'stack'].forEach((k) => { const q = l[k] || {}; o.logo[k] = { size: N(q.size, o.logo[k].size, 0, 4), gap: N(q.gap, o.logo[k].gap, 0, 3), al: oneOf(q.al, ['a', 'b', 'v', 'c'], 'b') }; });
     const f = l.free || {}; o.logo.free = { size: N(f.size, 0.3, 0.05, 4), x: N(f.x, 1.2, -20, 20), y: N(f.y, 0, -20, 20) };
@@ -449,5 +498,5 @@
     return o;
   }
 
-  window.Core = { U, layer, clone, STARTS, compose, chain, setChainWidth, setChainGap, hooks, families, weights, nearWeight, loadFont, addFont, word, cased, lockup, stackSize, paint, svg, GRIDS, gridById, variations, usable, nearDraft, randomIcon, edges, minimum, combos, contrast, fresh, clean, cleanIcon, fromLegacy, LEGACY };
+  window.Core = { U, layer, clone, STARTS, compose, chain, setChainWidth, setChainGap, hooks, families, weights, hasWidth, nearWeight, loadFont, addFont, word, cased, lockup, stackSize, paint, svg, GRIDS, gridById, variations, usable, nearDraft, randomIcon, edges, minimum, combos, contrast, fresh, clean, cleanIcon, fromLegacy, LEGACY };
 })();

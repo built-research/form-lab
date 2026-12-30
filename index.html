@@ -19,7 +19,7 @@
 <meta name="twitter:title" content="Form Lab: make a logo from simple shapes">
 <meta name="twitter:description" content="Build an icon, set the name, arrange the logo. Free, in the browser, open source.">
 <meta name="twitter:image" content="https://builtresearch.ca/form-lab/og.jpg?v=0.6">
-<link rel="stylesheet" href="styles.css?v=0.6.0">
+<link rel="stylesheet" href="styles.css?v=0.7.0">
 </head>
 <body>
 <header class="bar">
@@ -32,6 +32,7 @@
     <button role="tab" data-tab="icon">Icon</button>
     <button role="tab" data-tab="name">Name</button>
     <button role="tab" data-tab="logo">Logo</button>
+    <button role="tab" data-tab="mock">Mockup</button>
   </nav>
   <div class="actions">
     <button class="ib" id="undo" aria-label="Undo" title="Undo (Ctrl+Z)"><svg viewBox="0 0 16 16"><path d="M6 3 3 6l3 3M3 6h6.5a3.5 3.5 0 0 1 0 7H7"/></svg></button>
@@ -53,6 +54,7 @@
   <section class="stage" id="stage" aria-label="Canvas">
     <svg id="cv" role="img" aria-label="Logo drawing"></svg>
     <div id="board" hidden></div>
+    <div id="mock" hidden></div>
     <div class="tools" id="tools"></div>
     <input id="edit" aria-label="Measurement" autocomplete="off" hidden>
   </section>
@@ -60,13 +62,15 @@
 </main>
 <div class="menu gridmenu" id="gridmenu" hidden></div>
 <input type="file" id="fontfile" accept=".ttf,.otf,.woff" hidden>
+<input type="file" id="photofile" accept="image/*" hidden>
 <input type="file" id="reffile" accept="image/*" hidden>
 <div id="present-stage" tabindex="-1" aria-label="Presentation, press Escape to leave" hidden><div></div></div>
-<script src="vendor/paper-core.min.js?v=0.6.0"></script>
-<script src="vendor/paperjs-offset.min.js?v=0.6.0"></script>
-<script src="vendor/opentype.min.js?v=0.6.0"></script>
-<script src="geometry.js?v=0.6.0"></script>
-<script src="core.js?v=0.6.0"></script>
-<script src="app.js?v=0.6.0"></script>
+<script src="vendor/paper-core.min.js?v=0.7.0"></script>
+<script src="vendor/paperjs-offset.min.js?v=0.7.0"></script>
+<script src="vendor/opentype.min.js?v=0.7.0"></script>
+<script src="geometry.js?v=0.7.0"></script>
+<script src="core.js?v=0.7.0"></script>
+<script src="mockup.js?v=0.7.0"></script>
+<script src="app.js?v=0.7.0"></script>
 </body>
 </html>

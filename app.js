@@ -1,1537 +1,690 @@
-/*
- * Form Lab interface (v0.5). Reads controls, turns them into an engine spec,
- * renders the result, the construction drawing, the recipe and small-size previews.
- * No geometry lives here.
- */
+/* Form Lab v0.6 interface: canvas, panels, versions, links, download, present. Logic is in core.js. */
 (function () {
   'use strict';
+  const C = window.Core, $ = (i) => document.getElementById(i), U = C.U;
+  const cv = $('cv'), stage = $('stage'), panel = $('panel'), editor = $('edit');
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const f1 = (v) => (+v).toFixed(1), num = (v, d) => String(+(+v).toFixed(d == null ? 3 : d)), clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
-  const Engine = window.FormEngine;
-  const $ = (id) => document.getElementById(id);
+  /* ------------------------------------------------------------ state */
+  const embed = window.self !== window.top;
+  let doc = { v: [C.fresh()], a: 0 };
+  let sel = 0, tab = 'icon';
+  const ui = { dims: true, clear: true, blue: false, grid: { on: true, id: 'sq', n: 8, rot: 0, fill: true }, snap: true, x: 'h', board: false, dlbg: true };
+  const S = () => doc.v[doc.a];
+  const cur = () => S().icon.layers[sel];
+  let hist = [], hp = 0;
+  function commit() {
+    const j = JSON.stringify(doc);
+    if (j === hist[hp]) return;
+    hist.splice(++hp); hist.push(j);
+    if (hist.length > 200) { hist.shift(); hp--; }
+    all();
+  }
+  function go(d) { if (hp + d < 0 || hp + d >= hist.length) return; hp += d; doc = JSON.parse(hist[hp]); sel = Math.min(sel, S().icon.layers.length - 1); closeEdit(); all(); }
 
-  /* ------------------------------------------------------------------ units (slider -> sheet) */
+  /* ------------------------------------------------------------ canvas */
+  let view = { k: 1, x: 0, y: 0, w: 0, h: 0, r: [0, 0, 0, 0] }, drag = null, dims = [], zones = [];
+  const dark = (h) => { const n = parseInt(h.slice(1), 16); return (n >> 16) * 0.3 + (n >> 8 & 255) * 0.59 + (n & 255) * 0.11 < 128; };
+  const X = (x) => view.x + x * view.k, Y = (y) => view.y + y * view.k;
+  const T = (extra) => `translate(${view.x} ${view.y}) scale(${view.k})${extra || ''}`;
+  const L = (a, b, c, d, op, dash) => `<line x1="${f1(a)}" y1="${f1(b)}" x2="${f1(c)}" y2="${f1(d)}" stroke="currentColor" stroke-opacity="${op}"${dash ? ` stroke-dasharray="${dash}"` : ''}/>`;
 
-  const SIZE_U = 6;       // width / height
-  const POS_U = 5;        // position
-  const ROUND_U = 2;      // corner rounding of the finished form
-  const CON_U = 2;        // contour weight / gap
-  const CUT_W_U = 1.5;    // cut width
-  const CUT_P_U = 3;      // cut position
-  const CUT_G_U = 2;      // cut spacing
-  const MAX_LAYERS = 6;
-
-  /* ------------------------------------------------------------------ model */
-
-  const LAYER = { t: 'rect', n: 6, w: 50, h: 50, r: 20, rot: 0, sk: 0, x: 0, y: 0, op: 'union', rep: 'none', repN: 4, repG: 120 };
-  const FORM = {
-    sym: 'none', symN: 3, round: 0,
-    conOn: 0, conN: 3, conW: 10, conG: 4,
-    cutOn: 0, cutM: 'parallel', cutN: 1, cutA: 45, cutW: 12, cutP: 0, cutG: 40, cutT: 0,
-    fRot: 0, centre: 1,
-  };
-  const FORM_KEYS = Object.keys(FORM);
-  const LAYER_KEYS = Object.keys(LAYER);
-
-  const layer = (o) => Object.assign({}, LAYER, o);
-  const form = (layers, f) => Object.assign({}, FORM, f || {}, { layers: layers.map(layer) });
-
-  // v0.4 and earlier described two shapes A and B; convert those (old links, saved forms, presets).
-  const LEGACY = {
-    aT: 'rect', aN: 6, aW: 70, aH: 70, aR: 20, aRot: 0, aSk: 0, aX: 0, aY: 0,
-    bT: 'rect', bN: 6, bS: 60, bH: 100, bR: 20, bX: 0, bY: 0, bRot: 0, bSk: 0,
-    rep: 'none', repN: 4, repG: 120, op: 'subtract', mir: 'none',
-    cutOn: 0, cutM: 'parallel', cutN: 1, cutA: 45, cutW: 12, cutP: 0, cutG: 40, fRot: 0, centre: 1,
-  };
-  function fromLegacy(v) {
-    v = Object.assign({}, LEGACY, v);
-    const W = v.aW * SIZE_U;
-    const H = v.aH * SIZE_U;
-    const A = { t: v.aT, n: v.aN, w: v.aW, h: v.aH, r: v.aR, rot: v.aRot, sk: v.aSk, x: v.aX, y: v.aY };
-    const B = {
-      t: v.bT, n: v.bN, r: v.bR, rot: v.bRot, sk: v.bSk,
-      w: v.aW * v.bS / 100, h: v.aH * (v.bS / 100) * (v.bH / 100),
-      x: v.aX + (v.bX / 100) * W / POS_U, y: v.aY + (v.bY / 100) * H / POS_U,
-      op: v.op, rep: v.rep, repN: v.repN, repG: v.repG,
-    };
-    return form([A, B], {
-      sym: { none: 'none', x: 'x', y: 'y', xy: 'xy' }[v.mir] || 'none',
-      cutOn: v.cutOn, cutM: v.cutM, cutN: v.cutN, cutA: v.cutA, cutW: v.cutW, cutP: v.cutP, cutG: v.cutG,
-      fRot: v.fRot, centre: v.centre,
-    });
+  function tag(x, y, main, sub, set, val) {        // measurement label; click to type when `set` is given
+    const w = Math.max(String(main).length * 7.2, String(sub || '').length * 6) + 12, h = sub ? 32 : 20;
+    const i = dims.push({ x, y, set, val }) - 1;
+    return `<g class="dim${set ? '' : ' ro'}" data-dim="${i}"${set ? ' tabindex="0" role="button" aria-label="Edit ' + main + '"' : ''}><rect x="${f1(x - w / 2)}" y="${f1(y - h / 2)}" width="${f1(w)}" height="${h}"/><text x="${f1(x)}" y="${f1(y + (sub ? -7 : 0))}" text-anchor="middle" dominant-baseline="central" font-size="12" font-weight="600" fill="currentColor">${main}</text>${sub ? `<text x="${f1(x)}" y="${f1(y + 8)}" text-anchor="middle" dominant-baseline="central" font-size="11" fill="currentColor" fill-opacity=".6">${sub}</text>` : ''}</g>`;
+  }
+  function hdim(x1, x2, y, from, lab, set, val, off) {
+    let s = L(x1, from, x1, y + 5, 0.3) + L(x2, from, x2, y + 5, 0.3) + L(x1, y, x2, y, 0.7) + L(x1, y - 4, x1, y + 4, 0.9) + L(x2, y - 4, x2, y + 4, 0.9);
+    if (off > 40) s += L((x1 + x2) / 2, y, (x1 + x2) / 2, y + off - 16, 0.3);
+    return s + tag((x1 + x2) / 2, y + (off == null ? 22 : off), lab[0], lab[1], set, val);
+  }
+  function vdim(y1, y2, x, from, lab, set, val, side) {
+    let s = L(from, y1, x, y1, 0.3) + L(from, y2, x, y2, 0.3) + L(x, y1, x, y2, 0.7) + L(x - 4, y1, x + 4, y1, 0.9) + L(x - 4, y2, x + 4, y2, 0.9);
+    return s + tag(x + side * 32, (y1 + y2) / 2, lab[0], lab[1], set, val);
+  }
+  const hatch = () => `<defs><clipPath id="vp"><rect x="${view.r[0]}" y="${view.r[1]}" width="${view.r[2]}" height="${view.r[3]}"/></clipPath></defs>` + '<defs><pattern id="ht" patternUnits="userSpaceOnUse" width="6" height="6" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="6" stroke="currentColor" stroke-width="1"/></pattern><pattern id="hs" patternUnits="userSpaceOnUse" width="6" height="6" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="6" stroke="#1a5cff" stroke-width="1.5"/></pattern></defs>';
+  function zone(kind, i, x, y, w, h, cls) {         // draggable space
+    const on = drag && drag.kind === kind && drag.i === i, W = Math.max(w, 0), H = Math.max(h, 0);
+    const hx = cls === 'hz' ? Math.max(10 - W, 0) / 2 : 0, hy = cls === 'vz' ? Math.max(10 - H, 0) / 2 : 0;
+    return `<g class="zone ${cls}${on ? ' on' : ''}" data-zone="${kind}" data-i="${i}"><rect class="hatch" x="${f1(x)}" y="${f1(y)}" width="${f1(W)}" height="${f1(H)}" fill="url(#${on ? 'hs' : 'ht'})"/><rect x="${f1(x - hx)}" y="${f1(y - hy)}" width="${f1(W + 2 * hx)}" height="${f1(H + 2 * hy)}" fill="transparent"/></g>`;
   }
 
-  // Original forms, one per technique. Every value is an ordinary control setting.
-  const PRESETS = [
-    { id: 'blank', name: 'Blank', v: form([{ t: 'rect', w: 60, h: 60, r: 12 }]) },
-    { id: 'petal', name: 'Petal', v: fromLegacy({ aT: 'circle', aW: 84, aH: 84, bT: 'circle', bS: 50, bY: -50, rep: 'radial', repN: 8, op: 'exclude' }) },
-    { id: 'soft', name: 'Soft', v: fromLegacy({ aT: 'circle', aW: 76, aH: 76, bT: 'circle', bS: 100, bY: -34, rep: 'radial', repN: 3, op: 'exclude' }) },
-    { id: 'angular', name: 'Angular', v: fromLegacy({ aT: 'rect', aW: 22, aH: 74, aR: 6, aSk: -30, bT: 'rect', bS: 100, bR: 6, bX: 150, bY: 0, bSk: 30, op: 'union', mir: 'x', cutOn: 1, cutM: 'parallel', cutN: 1, cutA: 0, cutW: 8 }) },
-    { id: 'open', name: 'Open', v: fromLegacy({ aT: 'rect', aW: 80, aH: 80, aR: 100, bT: 'circle', bS: 46, op: 'subtract', cutOn: 1, cutM: 'parallel', cutN: 5, cutA: 0, cutW: 9, cutG: 40 }) },
-    { id: 'minimal', name: 'Minimal', v: fromLegacy({ aT: 'circle', aW: 76, aH: 76, bT: 'rect', bS: 100, bR: 0, bX: 50, bY: 50, op: 'subtract', cutOn: 1, cutM: 'parallel', cutN: 1, cutA: 135, cutW: 10, cutP: -18 }) },
-    { id: 'heavy', name: 'Heavy', v: fromLegacy({ aT: 'poly', aN: 6, aW: 84, aH: 84, aR: 30, aRot: 30, bT: 'poly', bN: 6, bS: 40, bR: 30, bRot: 30, op: 'subtract', cutOn: 1, cutM: 'radial', cutN: 3, cutA: 90, cutW: 12 }) },
-    { id: 'grid', name: 'Grid', v: fromLegacy({ aT: 'rect', aW: 80, aH: 80, aR: 22, bT: 'rect', bS: 20, bR: 40, rep: 'grid', repN: 3, repG: 170, op: 'subtract', fRot: 45 }) },
-    // v0.5 techniques: layers, whole-form symmetry, rounding, contour lines, tapered cuts
-    { id: 'pinwheel', name: 'Pinwheel', v: form([{ t: 'rect', w: 20, h: 46, r: 100, sk: 24, y: -24 }, { t: 'circle', w: 14, h: 14, op: 'subtract' }], { sym: 'rot', symN: 6 }) },
-    { id: 'weave', name: 'Weave', v: form([{ t: 'rect', w: 100, h: 17, r: 100, rot: 45 }, { t: 'rect', w: 104, h: 31, r: 100, rot: -45, op: 'subtract' }, { t: 'rect', w: 100, h: 17, r: 100, rot: -45, op: 'union' }]) },
-    { id: 'leaf', name: 'Leaf', v: form([{ t: 'circle', w: 84, h: 84, x: -15 }, { t: 'circle', w: 84, h: 84, x: 15, op: 'intersect' }], { conOn: 1, conN: 3, conW: 8, conG: 4, fRot: 45 }) },
-    { id: 'arch', name: 'Arch', v: form([{ t: 'rect', w: 76, h: 84, r: 100, y: 0 }, { t: 'rect', w: 80, h: 40, r: 0, y: 34, op: 'subtract' }], { conOn: 1, conN: 3, conW: 7, conG: 4 }) },
-    { id: 'shutter', name: 'Shutter', v: form([{ t: 'poly', n: 6, w: 84, h: 84, r: 25, rot: 30 }, { t: 'circle', w: 16, h: 16, op: 'subtract' }], { cutOn: 1, cutM: 'radial', cutN: 3, cutA: 90, cutW: 2, cutT: 14 }) },
-    { id: 'modules', name: 'Modules', v: form([{ t: 'rect', w: 20, h: 20, r: 0, rep: 'grid', repN: 3, repG: 100 }, { t: 'rect', w: 20, h: 20, r: 0, rep: 'grid', repN: 2, repG: 200, op: 'subtract' }], { round: 10 }) },
-  ];
-  const DEFAULT_PRESET = PRESETS[1];
+  const region = (x, y, w, h) => { view.r = [x, y, w, h]; };
+  function fit(b, m) {             // m: margins top, right, bottom, left
+    const [rx, ry, rw, rh] = view.r; if (rw < 560) m = m.map((v, i) => (i % 2 ? Math.min(v, 72) : v));
+    const k = Math.max(Math.min((rw - m[1] - m[3]) / b.w, (rh - m[0] - m[2]) / b.h), 0.01);
+    view.k = k; view.x = rx + m[3] + (rw - m[1] - m[3] - b.w * k) / 2 - b.x * k; view.y = ry + m[0] + (rh - m[0] - m[2] - b.h * k) / 2 - b.y * k;
+  }
 
-  const SHAPES = [
-    { id: 'rect', label: 'Square', icon: '<rect x="2.5" y="2.5" width="11" height="11" rx="2.5"/>' },
-    { id: 'circle', label: 'Circle', icon: '<circle cx="8" cy="8" r="5.8"/>' },
-    { id: 'poly', label: 'Polygon', icon: '<path d="M8 2.2 13.1 5.1V10.9L8 13.8 2.9 10.9V5.1Z"/>' },
-  ];
-  // icons: square (2,2)-(10,10) and circle at (10,10) r4
-  const OPS = [
-    { id: 'union', label: 'Union', d: 'M2 2H10V6A4 4 0 1 1 6 10H2Z' },
-    { id: 'subtract', label: 'Subtract', d: 'M2 2H10V6A4 4 0 0 0 6 10H2Z' },
-    { id: 'intersect', label: 'Intersect', d: 'M10 6A4 4 0 0 0 6 10H10Z' },
-    { id: 'exclude', label: 'Exclude', d: 'M2 2H10V6A4 4 0 0 0 6 10H2ZM10 6A4 4 0 1 1 6 10H10Z' },
-  ];
-  const REPEATS = [{ id: 'none', label: 'None' }, { id: 'radial', label: 'Radial' }, { id: 'row', label: 'Row' }, { id: 'grid', label: 'Grid' }];
-  const SYMS = [{ id: 'none', label: 'Off' }, { id: 'x', label: '↔' }, { id: 'y', label: '↕' }, { id: 'xy', label: 'Both' }, { id: 'rot', label: 'Rotate' }];
-  const CUTMODES = [{ id: 'parallel', label: 'Parallel' }, { id: 'radial', label: 'Radial' }];
-  const ENUMS = { 'L.t': SHAPES, 'L.op': OPS, 'L.rep': REPEATS, sym: SYMS, cutM: CUTMODES };
-  const LAYER_ENUMS = ['t', 'op', 'rep'];
-
-  const SCHEMES = [
-    { id: 'paper', name: 'Paper', fg: '#111214', bg: '#ecebe5' },
-    { id: 'carbon', name: 'Carbon', fg: '#ecebe5', bg: '#161719' },
-    { id: 'blueprint', name: 'Blueprint', fg: '#ffffff', bg: '#1d3fa6' },
-    { id: 'industrial', name: 'Industrial', fg: '#111214', bg: '#ef6a22' },
-    { id: 'inverse', name: 'Inverse', fg: '#ffffff', bg: '#000000' },
-  ];
-
-  const state = Object.assign(clone(DEFAULT_PRESET.v), {
-    sel: 0,
-    fg: SCHEMES[0].fg, bg: SCHEMES[0].bg, guides: 1,
-    xBg: 1, xGuides: 0, xSize: '1024',
-    ref: 0, refO: 40, refS: 100, refX: 0, refY: 0,
-  });
-  let basePreset = DEFAULT_PRESET;
-  let last = null;
-  const api = {};   // filled at the end; present.js hooks onEdit
-
-  function clone(v) {
-    const o = {};
-    FORM_KEYS.forEach((k) => { o[k] = v[k]; });
-    o.layers = v.layers.map((l) => Object.assign({}, l));
+  let G = null, gridPts = [], unitX = 1;
+  function drawIcon() {
+    const s = S().icon;
+    G = C.compose(s, drag && drag.frame ? { frame: drag.frame, draft: true } : null);
+    const k = G.frame.k, b = G.bounds, raw = 1 / k;
+    if (!drag) fit({ x: -430, y: -430, w: 860, h: 860 }, view.w < 560 ? [30, 20, 60, 20] : [46, 60, 76, 60]);
+    unitX = (ui.x === 'h' ? b.h : ui.x === 'w' ? b.w : G.layers[0].size.h * k) * raw;
+    let o = '';
+    // grid
+    gridPts = [];
+    if (ui.grid.on) {
+      const gd = C.gridById(ui.grid.id), box = drag && drag.box ? drag.box : { w: b.w, h: b.h, x: b.x, y: b.y };
+      const B = gd.tile ? box.h : Math.max(box.w, box.h), e = gd.tile && ui.grid.fill ? Math.min(5, Math.ceil(Math.max(view.w, view.h) / (B * view.k)) + 1) : 1;
+      const N = gd.fixed ? 1 : ui.grid.n;
+      const ge = gd.tile && !ui.grid.fill ? Math.max(1, box.w / box.h) : e;
+      const r = gd.f(N, ge);
+      const cx = gd.tile ? box.x + (Math.ceil(N / 2) / N) * B : box.x + box.w / 2, cy = gd.tile ? box.y + (Math.ceil(N / 2) / N) * B : box.y + box.h / 2;
+      const a = ui.grid.rot * Math.PI / 180;
+      gridPts = r.p.map(([x, y]) => [cx + B * (x * Math.cos(a) - y * Math.sin(a)), cy + B * (x * Math.sin(a) + y * Math.cos(a))]);
+      o += `<g transform="${T(` translate(${cx} ${cy}) rotate(${ui.grid.rot}) scale(${B})`)}"><path d="${r.d}" fill="none" stroke="currentColor" stroke-opacity=".17" vector-effect="non-scaling-stroke"/></g>`;
+    }
+    o += `<path d="${G.d}" transform="${T()}" fill="${S().col.icon}" fill-rule="evenodd"${ui.blue ? ' fill-opacity=".25"' : ''}/>`;
+    if (ui.blue) {
+      o += rays(G.d, 1, 0, 0, 30);
+      G.layers.forEach((l, i) => { if (s.layers[i].t === 'circle') [l.d].concat(l.copies.map((c) => c.d)).forEach((d) => { o += `<path d="${d}" transform="${T()}" fill="none" stroke="currentColor" stroke-opacity=".5" stroke-dasharray="5 4" vector-effect="non-scaling-stroke"/>`; }); const x = X(l.centre.x), y = Y(l.centre.y); o += L(x - 7, y, x + 7, y, 0.8) + L(x, y - 7, x, y + 7, 0.8); });
+    }
+    o += drawRef();
+    G.layers.forEach((l, i) => { o += `<path class="hit" data-hit="${i}" d="${l.hit}" transform="${T()}" fill="transparent"/>`; });
+    // selected shape
+    const p = G.layers[sel];
+    if (p) {
+      const q = p.box.map((c) => [X(c.x), Y(c.y)]);
+      o += `<path d="${p.d}" transform="${T()}" fill="none" stroke="#1a5cff" stroke-width="1.5" vector-effect="non-scaling-stroke" pointer-events="none"/>`;
+      p.copies.forEach((c) => { o += `<path d="${c.d}" transform="${T()}" fill="none" stroke="#1a5cff" stroke-opacity=".4" vector-effect="non-scaling-stroke" pointer-events="none"/>`; });
+      q.forEach((c, i) => { o += `<rect data-handle="${i}" x="${f1(c[0] - 5)}" y="${f1(c[1] - 5)}" width="10" height="10" fill="#fff" stroke="#1a5cff" stroke-width="1.5" style="cursor:${i % 2 ? 'nesw' : 'nwse'}-resize"/>`; });
+    }
+    if (ui.dims && !G.empty) o += iconDims(s, b, raw);
     return o;
   }
-  const geo = () => clone(state);
-  const cur = () => state.layers[Math.min(state.sel, state.layers.length - 1)];
-  const sameGeo = (a, b) => JSON.stringify(clone(a)) === JSON.stringify(clone(b));
-
-  const FIXED_FRAME = { cx: 0, cy: 0, k: 1 };
-  let frozenFrame = null;   // held still while dragging
-
-  function toSpec(s, extra) {
-    return Object.assign({
-      layers: s.layers.map((L) => ({
-        type: L.t, n: L.n, w: L.w * SIZE_U, h: L.h * SIZE_U, round: L.r / 100,
-        x: L.x * POS_U, y: L.y * POS_U, rot: L.rot, skew: L.sk, op: L.op,
-        repeat: { mode: L.rep, count: L.repN, gap: L.repG / 100 },
-      })),
-      symmetry: { mode: s.sym, n: s.symN },
-      round: s.round * ROUND_U,
-      contour: { on: !!s.conOn, count: s.conN, weight: s.conW * CON_U, gap: s.conG * CON_U },
-      cut: { on: !!s.cutOn, mode: s.cutM, count: s.cutN, angle: s.cutA, width: s.cutW * CUT_W_U, pos: s.cutP * CUT_P_U, gap: s.cutG * CUT_G_U, taper: s.cutM === 'radial' ? s.cutT : 0 },
-      form: { rot: s.fRot },
-      frame: frozenFrame || (s.centre >= 0.5 ? null : FIXED_FRAME),
-    }, extra || {});
-  }
-
-  /* ------------------------------------------------------------------ recipe */
-
-  const POLY_NAMES = { 3: 'triangle', 4: 'diamond', 5: 'pentagon', 6: 'hexagon', 7: 'heptagon', 8: 'octagon' };
-  const rd = Math.round;
-  function shapeName(L) {
-    const eq = Math.abs(L.w - L.h) < 0.5;
-    if (L.t === 'circle') return eq ? 'circle' : 'ellipse';
-    if (L.t === 'poly') return POLY_NAMES[rd(L.n)] || `${rd(L.n)}-gon`;
-    return eq ? 'square' : 'rectangle';
-  }
-  function moves(L) {
-    const m = [];
-    if (rd(L.rot)) m.push(`turned ${rd(L.rot)}°`);
-    if (rd(L.sk)) m.push(`skewed ${rd(L.sk)}°`);
-    return m.length ? ' ' + m.join(', ') : '';
-  }
-  const cap = (t) => t.charAt(0).toUpperCase() + t.slice(1);
-  const VERB = { union: 'Add', subtract: 'Subtract', intersect: 'Keep the overlap with', exclude: 'Exclude' };
-
-  // Each step names the stage it illustrates, so the build animation can follow it.
-  function recipe(s) {
-    const steps = [];
-    s.layers.forEach((L, i) => {
-      const nm = shapeName(L);
-      let t = (i === 0 ? cap(nm) : `${VERB[L.op]} ${/^[aeiou]/.test(nm) ? 'an' : 'a'} ${nm}`) + moves(L);
-      if (L.rep === 'radial') t += ` × ${rd(L.repN)} around the centre`;
-      if (L.rep === 'row') t += ` × ${Math.min(rd(L.repN), 8)} in a row`;
-      if (L.rep === 'grid') { const n = Math.min(rd(L.repN), 5); t += ` in a ${n}×${n} grid`; }
-      steps.push({ text: t, stage: i });
-    });
-    if (s.sym !== 'none') {
-      steps.push({ stage: 'sym', text: s.sym === 'rot' ? `Repeat ${rd(s.symN)}× around the centre` : { x: 'Mirror left to right', y: 'Mirror top to bottom', xy: 'Mirror both ways' }[s.sym] });
-    }
-    if (s.round >= 1) steps.push({ stage: 'round', text: `Round every corner ${rd(s.round * ROUND_U)}` });
-    if (s.conOn) steps.push({ stage: 'contour', text: `${rd(s.conN)} contour line${rd(s.conN) > 1 ? 's' : ''}` });
-    if (s.cutOn && (s.cutW > 0 || (s.cutM === 'radial' && s.cutT > 0))) {
-      steps.push({ stage: 'cut', text: s.cutM === 'radial'
-        ? `${rd(s.cutN)} radial cut${rd(s.cutN) > 1 ? 's' : ''}${s.cutT ? ', tapered' : ''}`
-        : (rd(s.cutN) > 1 ? `${rd(s.cutN)} parallel cuts at ${rd(s.cutA)}°` : `Cut at ${rd(s.cutA)}°`) });
-    }
-    if (rd(s.fRot)) steps.push({ stage: 'turn', text: `Turn ${rd(s.fRot)}°` });
-    return steps;
-  }
-
-  /* ------------------------------------------------------------------ controls */
-
-  const isL = (k) => k.startsWith('L.');
-  function get(k) { return isL(k) ? cur()[k.slice(2)] : state[k]; }
-  function put(k, v) { if (isL(k)) cur()[k.slice(2)] = v; else state[k] = v; }
-
-  const notCircle = (s, L) => L.t !== 'circle';
-  const GROUPS = [
-    // Tracing reference: shown on the canvas only, never exported, saved or put in the link.
-    { title: 'Reference', id: 'group-ref', refBox: true, items: [
-      { key: 'refO', label: 'Opacity', min: 5, max: 100, unit: '%', def: 40, show: (s) => !!s.ref },
-      { key: 'refS', label: 'Size', min: 20, max: 200, unit: '%', def: 100, show: (s) => !!s.ref },
-      { key: 'refX', label: 'Horizontal', min: -50, max: 50, def: 0, show: (s) => !!s.ref },
-      { key: 'refY', label: 'Vertical', min: -50, max: 50, def: 0, show: (s) => !!s.ref },
-    ] },
-    { title: 'Layers', id: 'group-layers', layerList: true },
-    { title: 'Layer', id: 'group-layer', items: [
-      { kind: 'seg', key: 'L.t', options: SHAPES, aria: 'Layer shape' },
-      { key: 'L.n', label: 'Sides', min: 3, max: 8, show: (s, L) => L.t === 'poly' },
-      { key: 'L.w', label: 'Width', min: 5, max: 150 },
-      { key: 'L.h', label: 'Height', min: 5, max: 150 },
-      { key: 'L.r', label: 'Corner radius', min: 0, max: 100, unit: '%', show: notCircle },
-      { key: 'L.rot', label: 'Rotation', min: -180, max: 180, unit: '°' },
-      { key: 'L.sk', label: 'Skew', min: -45, max: 45, unit: '°' },
-      { key: 'L.x', label: 'Horizontal position', min: -90, max: 90 },
-      { key: 'L.y', label: 'Vertical position', min: -90, max: 90 },
-      { kind: 'seg', key: 'L.op', options: OPS, aria: 'Combine with the layers below', icons: 'op', label: 'Combine with layers below', show: (s) => s.sel > 0 },
-      { kind: 'seg', key: 'L.rep', options: REPEATS, aria: 'Repeat this layer', label: 'Repeat' },
-      { key: 'L.repN', label: 'Copies', min: 2, max: 12, show: (s, L) => L.rep !== 'none' },
-      { key: 'L.repG', label: 'Spacing', min: 40, max: 250, unit: '%', show: (s, L) => L.rep === 'row' || L.rep === 'grid' },
-    ] },
-    { title: 'Symmetry', items: [
-      { kind: 'seg', key: 'sym', options: SYMS, aria: 'Symmetry' },
-      { key: 'symN', label: 'Copies', min: 2, max: 8, show: (s) => s.sym === 'rot' },
-    ] },
-    { title: 'Corners', items: [
-      { key: 'round', label: 'Round every corner', min: 0, max: 60 },
-    ] },
-    { title: 'Contour', toggle: 'conOn', id: 'group-contour', items: [
-      { key: 'conN', label: 'Lines', min: 1, max: 10 },
-      { key: 'conW', label: 'Weight', min: 2, max: 40 },
-      { key: 'conG', label: 'Gap', min: 1, max: 20 },
-    ] },
-    { title: 'Cut', toggle: 'cutOn', id: 'group-cut', items: [
-      { kind: 'seg', key: 'cutM', options: CUTMODES, aria: 'Cut type' },
-      { key: 'cutN', label: 'Count', min: 1, max: 12 },
-      { key: 'cutA', label: 'Angle', min: 0, max: 180, unit: '°' },
-      { key: 'cutW', label: 'Width', min: 0, max: 80 },
-      { key: 'cutT', label: 'Taper', min: 0, max: 60, unit: '°', show: (s) => s.cutM === 'radial' },
-      { key: 'cutP', label: 'Position', min: -100, max: 100 },
-      { key: 'cutG', label: 'Spacing', min: 10, max: 120, show: (s) => s.cutM === 'parallel' && s.cutN > 1 },
-    ] },
-    { title: 'Form', items: [
-      { key: 'fRot', label: 'Rotation', min: 0, max: 360, unit: '°' },
-    ], colours: true },
-    { title: 'Export', exportOpts: true },
-  ];
-
-  const RANGES = {};
-  GROUPS.forEach((g) => (g.items || []).forEach((it) => { if (it.kind !== 'seg') RANGES[it.key] = it; }));
-
-  /* ------------------------------------------------------------------ panel */
-
-  const inputs = {};
-  const rows = [];
-
-  function el(tag, attrs, html) {
-    const n = document.createElement(tag);
-    for (const k in attrs || {}) {
-      if (k === 'class') n.className = attrs[k];
-      else n.setAttribute(k, attrs[k]);
-    }
-    if (html != null) n.innerHTML = html;
-    return n;
-  }
-
-  function sliderRow(it) {
-    const row = el('div', { class: 'ctl' });
-    const id = 'c-' + it.key.replace('.', '-');
-    const label = el('label', { for: id, title: 'Double-click to reset' }, it.label);
-    const out = el('output', { for: id });
-    const input = el('input', { type: 'range', id, min: it.min, max: it.max, step: it.step || 1 });
-    let gesture = false;
-    input.addEventListener('input', () => {
-      if (!gesture) { pushUndo(); gesture = true; }
-      put(it.key, Number(input.value));
-      sync();
-      changed();
-    });
-    input.addEventListener('change', () => { gesture = false; });
-    label.addEventListener('dblclick', () => {
-      pushUndo();
-      const base = isL(it.key) ? (basePreset.v.layers[state.sel] || LAYER)[it.key.slice(2)] : basePreset.v[it.key];
-      put(it.key, base != null ? base : it.def != null ? it.def : (isL(it.key) ? LAYER[it.key.slice(2)] : FORM[it.key]));
-      sync();
-      changed();
-    });
-    row.append(label, out, input);
-    inputs[it.key] = { input, out, unit: it.unit || '', it };
-    if (it.show) rows.push({ row, show: it.show });
-    return row;
-  }
-
-  function segRow(it) {
-    const wrap = el('div', { class: 'seg-wrap' });
-    if (it.label) wrap.append(el('div', { class: 'seg-label' }, it.label));
-    const seg = el('div', { class: 'seg' + (it.icons ? ' seg-icons' : ''), role: 'radiogroup', 'aria-label': it.aria });
-    seg.style.gridTemplateColumns = `repeat(${it.options.length}, 1fr)`;
-    const name = 'r-' + it.key.replace('.', '-');
-    it.options.forEach((o) => {
-      const id = `${name}-${o.id}`;
-      const r = el('input', { type: 'radio', name, id, value: o.id });
-      r.addEventListener('change', () => { pushUndo(); put(it.key, o.id); sync(); changed(); });
-      let icon = '';
-      if (it.icons === 'op') {
-        icon = `<svg viewBox="0 0 16 16" aria-hidden="true"><path class="o-fill" fill-rule="evenodd" d="${o.d}"/>` +
-          '<rect class="o-line" x="2" y="2" width="8" height="8"/><circle class="o-line" cx="10" cy="10" r="4"/></svg>';
-      } else if (o.icon) {
-        icon = `<svg viewBox="0 0 16 16" aria-hidden="true" class="s-icon">${o.icon}</svg>`;
-      }
-      seg.append(r, el('label', { for: id }, icon + `<span>${o.label}</span>`));
-      inputs[id] = { input: r, radio: it.key, value: o.id };
-    });
-    wrap.append(seg);
-    if (it.show) rows.push({ row: wrap, show: it.show });
-    return wrap;
-  }
-
-  function switchEl(key, text) {
-    const lab = el('label', { class: 'switch' });
-    const input = el('input', { type: 'checkbox', id: 'c-' + key });
-    if (!text) input.setAttribute('aria-label', 'Enable');
-    input.addEventListener('change', () => { pushUndo(); state[key] = input.checked ? 1 : 0; sync(); changed(); });
-    lab.append(input, el('span', { class: 'track', 'aria-hidden': 'true' }), el('span', { class: 'switch-label' }, text));
-    inputs[key] = { input, check: true };
-    return lab;
-  }
-
-  function buildPanel() {
-    const panel = $('panel');
-
-    const pre = el('section', { class: 'group' });
-    pre.append(el('div', { class: 'group-head' }, '<h2>Start from</h2>'));
-    pre.append(el('div', { class: 'chips', role: 'group', 'aria-label': 'Presets', id: 'chips' }));
-    panel.append(pre);
-    renderChips();
-
-    GROUPS.forEach((g) => {
-      const sec = el('section', { class: 'group', 'aria-label': g.title });
-      if (g.id) sec.id = g.id;
-      const head = el('div', { class: 'group-head' }, `<h2${g.id === 'group-layer' ? ' id="layer-title"' : ''}>${g.title}</h2>`);
-      if (g.toggle) head.append(switchEl(g.toggle, ''));
-      if (g.layerList) {
-        const addBtn = el('button', { type: 'button', class: 'mini', id: 'layer-add', title: 'Add a layer' }, '+ Add');
-        addBtn.addEventListener('click', addLayer);
-        head.append(addBtn);
-      }
-      sec.append(head);
-      if (g.refBox) sec.append(refControls());
-      if (g.layerList) sec.append(el('ol', { class: 'layers', id: 'layer-list', 'aria-label': 'Layers, bottom first' }));
-
-      (g.items || []).forEach((it) => sec.append(it.kind === 'seg' ? segRow(it) : sliderRow(it)));
-
-      if (g.colours) {
-        const row = el('div', { class: 'row' });
-        const sw = el('div', { class: 'swatches', role: 'group', 'aria-label': 'Colour schemes' });
-        SCHEMES.forEach((s) => {
-          const b = el('button', { type: 'button', class: 'swatch', 'data-scheme': s.id, 'aria-label': s.name, title: s.name, style: `background:${s.bg}` },
-            `<span style="background:${s.fg}"></span>`);
-          b.addEventListener('click', () => { state.fg = s.fg; state.bg = s.bg; sync(); changed(); });
-          sw.append(b);
-        });
-        const pk = el('div', { class: 'pickers' });
-        [['fg', 'FG', 'Foreground colour'], ['bg', 'BG', 'Background colour']].forEach(([k, t, aria]) => {
-          const lab = el('label', { class: 'picker', title: aria });
-          const c = el('input', { type: 'color', 'aria-label': aria });
-          c.addEventListener('input', () => { state[k] = c.value; sync(); changed(); });
-          lab.append(c, document.createTextNode(t));
-          pk.append(lab);
-          inputs[k] = { input: c, colour: true };
-        });
-        row.append(sw, pk);
-        sec.append(row);
-        const g2 = el('div', { class: 'row' });
-        g2.append(switchEl('guides', 'Geometry'), el('span', { class: 'note', style: 'margin:0' }, '<kbd>G</kbd>'));
-        sec.append(g2);
-        const g3 = el('div', { class: 'row', title: 'Off: shapes stay exactly where you put them (used for tracing)' });
-        g3.append(switchEl('centre', 'Centre on sheet'));
-        sec.append(g3);
-      }
-
-      if (g.exportOpts) {
-        const box = el('div', { class: 'checks' });
-        box.append(switchEl('xBg', 'Background'), switchEl('xGuides', 'Construction lines'));
-        sec.append(box);
-        const sz = el('div', { class: 'row' });
-        sz.append(el('span', { class: 'switch-label' }, 'PNG size'), segRow({ key: 'xSize', options: [{ id: '512', label: '512' }, { id: '1024', label: '1024' }, { id: '2048', label: '2048' }], aria: 'PNG size' }));
-        sec.append(sz);
-        const row = el('div', { class: 'row' });
-        const c = el('button', { type: 'button', class: 'btn' }, 'Copy SVG');
-        const d = el('button', { type: 'button', class: 'btn' }, 'SVG');
-        const p = el('button', { type: 'button', class: 'btn btn-primary' }, 'PNG');
-        c.addEventListener('click', copySVG);
-        d.addEventListener('click', downloadSVG);
-        p.addEventListener('click', downloadPNG);
-        row.append(c, el('span', { class: 'spacer' }), d, p);
-        sec.append(row);
-      }
-
-      panel.append(sec);
-    });
-  }
-
-  /* ------------------------------------------------------------------ layers list */
-
-  const ICON = Object.fromEntries(SHAPES.map((s) => [s.id, s.icon]));
-
-  function renderLayers() {
-    const list = $('layer-list');
-    list.innerHTML = '';
-    state.layers.forEach((L, i) => {
-      const li = el('li', { class: 'layer-row' + (i === state.sel ? ' on' : '') });
-      const reps = L.rep === 'none' ? '' : ' · ×' + (L.rep === 'grid' ? Math.min(rd(L.repN), 5) ** 2 : rd(L.repN));
-      const pick = el('button', { type: 'button', class: 'layer-pick', 'aria-pressed': String(i === state.sel), title: 'Select layer' },
-        `<span class="layer-n">${i + 1}</span><svg viewBox="0 0 16 16" class="s-icon" aria-hidden="true">${ICON[L.t]}</svg>` +
-        `<span class="layer-name">${cap(shapeName(L))}</span>` +
-        `<span class="layer-op">${i === 0 ? 'base' : OPS.find((o) => o.id === L.op).label.toLowerCase()}${reps}</span>`);
-      pick.addEventListener('click', () => { state.sel = i; hasSelection = true; sync(); render(); });
-      const tools = el('span', { class: 'layer-tools' });
-      const mk = (txt, title, fn, dis) => {
-        const b = el('button', { type: 'button', class: 'mini icon', title, 'aria-label': `${title} (layer ${i + 1})` }, txt);
-        if (dis) b.disabled = true;
-        b.addEventListener('click', (e) => { e.stopPropagation(); fn(); });
-        tools.append(b);
+  const lab = (r) => [num(r / unitX) + 'X', num(r, 1)];
+  function iconDims(s, b, raw) {
+    let o = '';
+    const foot = Y(b.y + b.h), top = Y(b.y), ch = C.chain(s), l = cur(), p = G.layers[sel];
+    const wx = (r) => X((r - G.frame.cx) / raw);
+    if (ch) {
+      let prev = -1e9, row = 0;
+      const put = (a, z, r, set) => {                 // narrow neighbours step down so labels never collide
+        const x1 = wx(a), x2 = wx(z), mid = (x1 + x2) / 2; row = mid - prev < 54 && row === 0 ? 1 : 0;
+        o += hdim(x1, x2, foot + 18, foot + 4, lab(r), set, r, row ? 58 : 22); if (!row) prev = mid; else prev = mid - 27;
       };
-      mk('↓', 'Move down', () => moveLayer(i, -1), i === 0);
-      mk('↑', 'Move up', () => moveLayer(i, 1), i === state.layers.length - 1);
-      mk('⧉', 'Duplicate', () => duplicateLayer(i), state.layers.length >= MAX_LAYERS);
-      mk('×', 'Delete', () => deleteLayer(i), state.layers.length <= 1);
-      li.append(pick, tools);
-      list.append(li);
-    });
-    $('layer-add').disabled = state.layers.length >= MAX_LAYERS;
-  }
-
-  function addLayer() {
-    if (state.layers.length >= MAX_LAYERS) return;
-    pushUndo();
-    const base = cur();
-    const s = Math.max(10, rd(Math.min(base.w, base.h) * 0.5));
-    state.layers.push(layer({ t: 'circle', w: s, h: s, x: clampKey('L.x', base.x + base.w * 0.5), y: base.y, op: 'subtract' }));
-    state.sel = state.layers.length - 1;
-    hasSelection = true;
-    sync();
-    changed();
-  }
-  function duplicateLayer(i) {
-    if (state.layers.length >= MAX_LAYERS) return;
-    pushUndo();
-    const L = Object.assign({}, state.layers[i], { x: clampKey('L.x', state.layers[i].x + 8), y: clampKey('L.y', state.layers[i].y + 8) });
-    state.layers.splice(i + 1, 0, L);
-    state.sel = i + 1;
-    sync();
-    changed();
-  }
-  function deleteLayer(i) {
-    if (state.layers.length <= 1) return;
-    pushUndo();
-    state.layers.splice(i, 1);
-    state.sel = Math.min(state.sel, state.layers.length - 1);
-    sync();
-    changed();
-  }
-  function moveLayer(i, dir) {
-    const j = i + dir;
-    if (j < 0 || j >= state.layers.length) return;
-    pushUndo();
-    const t = state.layers[i];
-    state.layers[i] = state.layers[j];
-    state.layers[j] = t;
-    if (state.sel === i) state.sel = j; else if (state.sel === j) state.sel = i;
-    sync();
-    changed();
-  }
-
-  /* ------------------------------------------------------------------ sync */
-
-  function fmt(key, v) {
-    const u = inputs[key].unit;
-    const r = rd(v);
-    return (r > 0 && /^(L\.x|L\.y|L\.sk|cutP|refX|refY)$/.test(key) ? '+' : '') + r + u;
-  }
-
-  function sync() {
-    state.sel = Math.max(0, Math.min(state.sel, state.layers.length - 1));
-    const L = cur();
-    for (const k in inputs) {
-      const r = inputs[k];
-      if (r.check) r.input.checked = !!state[k];
-      else if (r.colour) r.input.value = state[k];
-      else if (r.radio) r.input.checked = String(get(r.radio)) === r.value;
-      else {
-        const v = get(k);
-        r.input.value = v;
-        r.out.textContent = fmt(k, v);
-        const p = ((v - r.it.min) / (r.it.max - r.it.min)) * 100;
-        r.input.style.setProperty('--p', Math.max(0, Math.min(100, p)) + '%');
-      }
-    }
-    rows.forEach((x) => { x.row.hidden = !x.show(state, L); });
-    $('layer-title').textContent = `Layer ${state.sel + 1}`;
-    $('group-cut').classList.toggle('is-off', !state.cutOn);
-    $('group-contour').classList.toggle('is-off', !state.conOn);
-    renderLayers();
-    document.querySelectorAll('[data-preset]').forEach((b) => {
-      const p = allForms().find((x) => x.id === b.dataset.preset);
-      b.setAttribute('aria-pressed', String(!!p && sameGeo(p.v, state)));
-    });
-    document.querySelectorAll('[data-scheme]').forEach((b) => {
-      const s = SCHEMES.find((x) => x.id === b.dataset.scheme);
-      b.setAttribute('aria-pressed', String(s.fg === state.fg.toLowerCase() && s.bg === state.bg.toLowerCase()));
-    });
-  }
-
-  function applyPreset(p, dur) {
-    basePreset = p;
-    const v = clone(p.v);
-    if (state.ref) v.centre = 0;      // tracing: keep shapes where they are on the picture
-    state.sel = Math.min(state.sel, v.layers.length - 1);
-    return transitionTo(v, dur);
-  }
-
-  /* ------------------------------------------------------------------ saved forms (this browser only) */
-
-  const SAVE_KEY = 'formlab.saved.v2';
-
-  function normalise(v) {
-    const o = Object.assign({}, FORM, v);
-    o.layers = (v.layers || []).slice(0, MAX_LAYERS).map(layer);
-    if (!o.layers.length) o.layers = [layer({})];
-    return o;
-  }
-
-  let saved = [];
-  try {
-    saved = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null');
-    if (!saved) {
-      // carry over forms saved by v0.3-v0.4
-      saved = (JSON.parse(localStorage.getItem('formlab.saved.v1') || '[]') || []).filter((x) => x && x.v).map((x) => ({ id: x.id, name: x.name, v: fromLegacy(x.v) }));
-    }
-  } catch (e) { saved = []; }
-  saved = (saved || []).filter((x) => x && x.v && Array.isArray(x.v.layers)).map((x) => ({ id: x.id, name: x.name, v: normalise(x.v), saved: true }));
-
-  function allForms() { return PRESETS.concat(saved); }
-
-  function persist() {
-    try { localStorage.setItem(SAVE_KEY, JSON.stringify(saved.map((x) => ({ id: x.id, name: x.name, v: clone(x.v) })))); } catch (e) { /* storage off: keep in memory */ }
-  }
-
-  function saveCurrent() {
-    const n = saved.reduce((m, x) => Math.max(m, Number((x.name.match(/\d+$/) || [0])[0])), 0) + 1;
-    const f = { id: 'saved-' + Date.now().toString(36), name: 'Saved ' + n, v: geo(), saved: true };
-    saved.push(f);
-    persist();
-    basePreset = f;
-    renderChips();
-    sync();
-    status(f.name);
-  }
-
-  function removeSaved(id) {
-    saved = saved.filter((x) => x.id !== id);
-    persist();
-    renderChips();
-    sync();
-  }
-
-  function renderChips() {
-    const chips = $('chips');
-    chips.innerHTML = '';
-    allForms().forEach((p) => {
-      const b = el('button', { type: 'button', class: 'chip' + (p.saved ? ' chip-saved' : '') + (p.id === 'blank' ? ' chip-blank' : ''), 'data-preset': p.id, 'aria-pressed': 'false' });
-      b.textContent = p.name;
-      b.addEventListener('click', () => { pushUndo(); userAct(); applyPreset(p); });
-      chips.append(b);
-      if (p.saved) {
-        const x = el('button', { type: 'button', class: 'chip-x', 'aria-label': `Remove ${p.name}`, title: 'Remove' }, '×');
-        x.addEventListener('click', () => removeSaved(p.id));
-        chips.append(x);
-      }
-    });
-    const addBtn = el('button', { type: 'button', class: 'chip chip-add', title: 'Save this form to the list' }, '+ Save');
-    addBtn.addEventListener('click', saveCurrent);
-    chips.append(addBtn);
-  }
-
-  /* ------------------------------------------------------------------ tracing reference (this tab only) */
-
-  let ref = null;        // { url, w, h, name } of the tracing image, in memory only
-  let refShown = null;
-
-  function refControls() {
-    const wrap = el('div');
-    const row = el('div', { class: 'row ref-row' });
-    const input = el('input', { type: 'file', accept: 'image/*', id: 'ref-file', class: 'visually-hidden', tabindex: '-1', 'aria-hidden': 'true' });
-    const addBtn = el('button', { type: 'button', class: 'btn', id: 'ref-add', title: 'Shown only here: never exported, saved or uploaded' }, 'Add image');
-    const name = el('span', { class: 'ref-name', id: 'ref-name' }, 'or drop one on the canvas');
-    const rm = el('button', { type: 'button', class: 'btn', id: 'ref-remove', hidden: '' }, 'Remove');
-    addBtn.addEventListener('click', () => input.click());
-    input.addEventListener('change', () => { if (input.files[0]) loadRef(input.files[0]); input.value = ''; });
-    rm.addEventListener('click', clearRef);
-    row.append(addBtn, name, rm, input);
-    const hint = el('div', { class: 'ref-hint', id: 'ref-hint', hidden: '' });
-    const blank = el('button', { type: 'button', class: 'mini' }, 'Start from blank');
-    const no = el('button', { type: 'button', class: 'mini icon', 'aria-label': 'Dismiss' }, '×');
-    blank.addEventListener('click', () => { pushUndo(); userAct(); applyPreset(PRESETS[0]); hint.hidden = true; });
-    no.addEventListener('click', () => { hint.hidden = true; });
-    hint.append(el('span', {}, 'Tracing? Start with a single shape.'), blank, no);
-    wrap.append(row, hint);
-    return wrap;
-  }
-
-  function loadRef(file) {
-    if (!file || !/^image\//.test(file.type)) { status('Not an image'); return; }
-    if (file.size > 25e6) { status('Image too large'); return; }
-    const reader = new FileReader();
-    reader.onload = () => {
-      const img = new Image();
-      img.onload = () => {
-        ref = { url: reader.result, w: img.naturalWidth || 1000, h: img.naturalHeight || 1000, name: file.name };
-        state.ref = 1;
-        if (state.centre) { pushUndo(); state.centre = 0; }
-        $('ref-hint').hidden = state.layers.length === 1;
-        sync();
-        changed();
-        status('Reference added');
-      };
-      img.onerror = () => status('Could not read image');
-      img.src = reader.result;
-    };
-    reader.readAsDataURL(file);
-  }
-
-  function clearRef() {
-    ref = null;
-    state.ref = 0;
-    $('ref-hint').hidden = true;
-    sync();
-    changed();
-  }
-
-  // Fit the long side to 80% of the sheet, then apply size and offset.
-  function updateRef() {
-    const im = $('ref');
-    $('ref-name').textContent = ref ? ref.name : 'or drop one on the canvas';
-    $('ref-remove').hidden = !ref;
-    $('ref-add').textContent = ref ? 'Replace' : 'Add image';
-    if (!ref || !state.ref) {
-      im.style.display = 'none';
-      if (refShown) { im.removeAttribute('href'); refShown = null; }
-      return;
-    }
-    if (refShown !== ref) { im.setAttribute('href', ref.url); refShown = ref; }
-    const k = (800 * state.refS / 100) / Math.max(ref.w, ref.h);
-    const w = ref.w * k;
-    const h = ref.h * k;
-    im.setAttribute('x', f1(-w / 2 + state.refX * 5));
-    im.setAttribute('y', f1(-h / 2 + state.refY * 5));
-    im.setAttribute('width', f1(w));
-    im.setAttribute('height', f1(h));
-    im.style.opacity = String(state.refO / 100);
-    im.style.display = '';
-  }
-
-  function escapeText(t) {
-    return String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  }
-
-  /* ------------------------------------------------------------------ drawing helpers */
-
-  const f1 = (n) => Math.round(n * 10) / 10;
-  const add = (a, b) => ({ x: a.x + b.x, y: a.y + b.y });
-  const sub = (a, b) => ({ x: a.x - b.x, y: a.y - b.y });
-  const mul = (a, k) => ({ x: a.x * k, y: a.y * k });
-  const len = (a) => Math.hypot(a.x, a.y);
-  const unit = (a) => { const l = len(a) || 1; return { x: a.x / l, y: a.y / l }; };
-  const mid = (a, b) => mul(add(a, b), 0.5);
-  const STROKE = 'stroke="currentColor" stroke-width="1" vector-effect="non-scaling-stroke" fill="none"';
-  const MONO = 'font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace"';
-  const DASHDOT = '22 6 3 6';
-
-  function line(p, q, op, dash) {
-    return `<line x1="${f1(p.x)}" y1="${f1(p.y)}" x2="${f1(q.x)}" y2="${f1(q.y)}" ${STROKE} stroke-opacity="${op}"${dash ? ` stroke-dasharray="${dash}"` : ''}/>`;
-  }
-  function pathEl(d, op, dash) {
-    return `<path d="${d}" ${STROKE} stroke-opacity="${op}"${dash ? ` stroke-dasharray="${dash}"` : ''}/>`;
-  }
-  function circle(c, r, op, dash) {
-    return `<circle cx="${f1(c.x)}" cy="${f1(c.y)}" r="${f1(r)}" ${STROKE} stroke-opacity="${op}"${dash ? ` stroke-dasharray="${dash}"` : ''}/>`;
-  }
-  function dot(c, r, op) {
-    return `<circle cx="${f1(c.x)}" cy="${f1(c.y)}" r="${r}" fill="currentColor" fill-opacity="${op}"/>`;
-  }
-  function cross(c, s, op) {
-    return line({ x: c.x - s, y: c.y }, { x: c.x + s, y: c.y }, op) + line({ x: c.x, y: c.y - s }, { x: c.x, y: c.y + s }, op);
-  }
-  function text(p, str, o) {
-    o = o || {};
-    let rot = o.rot || 0;
-    if (rot > 90) rot -= 180;
-    if (rot <= -90) rot += 180;
-    const t = rot ? ` transform="rotate(${f1(rot)} ${f1(p.x)} ${f1(p.y)})"` : '';
-    return `<text x="${f1(p.x)}" y="${f1(p.y)}" ${MONO} font-size="${o.size || 13}" letter-spacing=".4" fill="currentColor" fill-opacity="${o.op || 0.8}" stroke="none" text-anchor="${o.anchor || 'middle'}" dominant-baseline="central"${t}>${str}</text>`;
-  }
-  function angleOf(v) { return (Math.atan2(v.y, v.x) * 180) / Math.PI; }
-
-  // Architectural dimension: extension lines, dimension line, 45-degree ticks, label.
-  function dim(p, q, off, label, op) {
-    op = op || 0.55;
-    const n = unit(off);
-    const a = add(p, off);
-    const b = add(q, off);
-    const along = unit(sub(b, a));
-    const tick = mul(unit(add(along, n)), 7);
-    let s = '';
-    s += line(add(p, mul(n, 6)), add(a, mul(n, 7)), op * 0.8);
-    s += line(add(q, mul(n, 6)), add(b, mul(n, 7)), op * 0.8);
-    s += line(a, b, op);
-    s += line(sub(a, tick), add(a, tick), op + 0.2);
-    s += line(sub(b, tick), add(b, tick), op + 0.2);
-    s += text(add(mid(a, b), mul(n, 13)), label, { rot: angleOf(along), size: 12 });
-    return s;
-  }
-
-  /* ------------------------------------------------------------------ grid + guides */
-
-  function gridMarkup() {
-    let s = '';
-    for (let v = -450; v <= 450; v += 25) {
-      const op = v % 100 === 0 ? 0.13 : 0.06;
-      s += line({ x: v, y: -450 }, { x: v, y: 450 }, op);
-      s += line({ x: -450, y: v }, { x: 450, y: v }, op);
-    }
-    s += `<rect x="-450" y="-450" width="900" height="900" ${STROKE} stroke-opacity=".3"/>`;
-    for (let v = -400; v <= 400; v += 100) {
-      s += line({ x: v, y: -462 }, { x: v, y: -450 }, 0.35) + line({ x: v, y: 450 }, { x: v, y: 462 }, 0.35);
-      s += line({ x: -462, y: v }, { x: -450, y: v }, 0.35) + line({ x: 450, y: v }, { x: 462, y: v }, 0.35);
-    }
-    return s;
-  }
-
-  // Construction drawing in named groups, so the build animation can reveal it in order.
-  function guidesMarkup(g, s) {
-    const G = { sheet: [], op: [], sym: [], cut: [], marks: [] };
-    const L = g.layers.map(() => []);
-
-    G.sheet.push(line({ x: -480, y: 0 }, { x: 480, y: 0 }, 0.35, DASHDOT));
-    G.sheet.push(line({ x: 0, y: -480 }, { x: 0, y: 480 }, 0.35, DASHDOT));
-
-    g.layers.forEach((p, i) => {
-      const o = L[i];
-      const selected = i === s.sel;
-      const ext = 30;
-      const hw = len(sub(p.box[1], p.box[0])) / 2;
-      const hh = len(sub(p.box[3], p.box[0])) / 2;
-      p.copies.forEach((c) => { o.push(pathEl(c.d, 0.35, '5 5')); o.push(cross(c.centre, 4, 0.45)); });
-      if (p.repeat.mode === 'radial') {
-        const rr = len(sub(p.copyCentres[0], g.pivot));
-        if (rr > 2) o.push(circle(g.pivot, rr, 0.35, '2 4'));
-        p.copyCentres.forEach((c) => o.push(line(g.pivot, c, 0.25)));
-      }
-      o.push(pathEl(p.d, selected ? 0.85 : 0.6, '7 5'));
-      if (p.guide) o.push(pathEl(p.guide, 0.28, '2 4'));
-      o.push(line(sub(p.centre, mul(p.u, hw + ext)), add(p.centre, mul(p.u, hw + ext)), 0.25, DASHDOT));
-      o.push(line(sub(p.centre, mul(p.v, hh + ext)), add(p.centre, mul(p.v, hh + ext)), 0.25, DASHDOT));
-      o.push(cross(p.centre, 6, 0.8));
-      o.push(text(add(p.centre, add(mul(p.u, 13), mul(p.v, -12))), String(i + 1), { anchor: 'start', size: 12, op: 0.9 }));
-      p.corners.forEach((c) => { o.push(circle(c.c, c.r, 0.28)); o.push(dot(c.c, 1.8, 0.55)); });
-      if (!selected) return;
-      o.push(dim(p.box[0], p.box[1], mul(p.v, -34), `${rd(p.size.w)}`));
-      o.push(dim(p.box[0], p.box[3], mul(p.u, -34), `${rd(p.size.h)}`));
-      const notes = [];
-      if (Math.abs(p.rot) > 0.5) notes.push(`${rd(p.rot)}°`);
-      if (Math.abs(p.skew) > 0.5) notes.push(`skew ${rd(p.skew)}°`);
-      if (notes.length) o.push(text(add(p.centre, mul(p.u, hw + ext + 16)), notes.join(' · '), { rot: angleOf(p.u), size: 11, op: 0.65, anchor: 'start' }));
-      if (p.corners.length) {
-        const c = p.corners[Math.min(1, p.corners.length - 1)];
-        const dir = unit(sub(c.c, p.centre));
-        const onArc = add(c.c, mul(dir, c.r));
-        const tail = add(onArc, mul(dir, 26));
-        o.push(line(c.c, tail, 0.6));
-        o.push(dot(onArc, 2.4, 0.9));
-        o.push(text(add(tail, mul(dir, 4)), `R${rd(p.size.r)}`, { anchor: dir.x >= 0 ? 'start' : 'end', size: 12 }));
-      }
-    });
-
-    if (g.removed) {
-      G.op.push(`<path d="${g.removed}" fill="url(#HATCH)" stroke="none" fill-opacity=".55"/>`);
-      G.op.push(pathEl(g.removed, 0.7));
-    }
-    g.crossings.forEach((c) => { G.op.push(circle(c, 5, 0.85)); });
-
-    g.symmetry.axes.forEach(([p, q]) => G.sym.push(line(p, q, 0.55, '3 4 14 4')));
-    g.symmetry.spokes.forEach(([p, q]) => G.sym.push(line(p, q, 0.45, '3 4 14 4')));
-    if (g.symmetry.mode === 'rot') G.sym.push(text(add(g.pivot, { x: 14, y: -16 }), `↻ ${rd(g.symmetry.n)}`, { anchor: 'start', size: 12, op: 0.85 }));
-
-    g.cuts.forEach((c, i) => {
-      const far = 1500;
-      const start = c.ray ? c.o : sub(c.o, mul(c.d, far));
-      const end = add(c.o, mul(c.d, far));
-      const spread = c.ray ? Math.tan((c.taper * Math.PI) / 360) * far : 0;
-      G.cut.push(line(start, end, 0.3, DASHDOT));
-      if (c.hw > 0.3 || spread > 0) {
-        G.cut.push(line(add(start, mul(c.n, c.hw)), add(end, mul(c.n, c.hw + spread)), 0.6, '8 6'));
-        G.cut.push(line(sub(start, mul(c.n, c.hw)), sub(end, mul(c.n, c.hw + spread)), 0.6, '8 6'));
-      }
-      if (i > 0) return;
-      let dir = c.d;
-      let ang = (Math.atan2(-dir.y, dir.x) * 180) / Math.PI;
-      if (ang < 0) ang += 360;
-      if (!c.ray && ang >= 180) { ang -= 180; dir = mul(dir, -1); }
-      const t = -(c.o.x * dir.x + c.o.y * dir.y);
-      const foot = c.ray ? c.o : add(c.o, mul(dir, t));
-      const R = 64;
-      const a = (ang * Math.PI) / 180;
-      const endA = { x: foot.x + R * Math.cos(a), y: foot.y - R * Math.sin(a) };
-      G.cut.push(line(foot, { x: foot.x + R + 26, y: foot.y }, 0.45));
-      if (ang > 0.5) G.cut.push(`<path d="M${f1(foot.x + R)} ${f1(foot.y)}A${R} ${R} 0 ${ang > 180 ? 1 : 0} 0 ${f1(endA.x)} ${f1(endA.y)}" ${STROKE} stroke-opacity=".6"/>`);
-      G.cut.push(text({ x: foot.x + (R + 22) * Math.cos(a / 2), y: foot.y - (R + 22) * Math.sin(a / 2) }, `${rd(s.cutA)}°`, { size: 12, op: 0.9 }));
-      G.cut.push(dot(foot, 2.4, 0.9));
-      if (c.hw > 0.3) {
-        const m = add(foot, mul(dir, c.ray ? 170 : -150));
-        G.cut.push(dim(sub(m, mul(c.n, c.hw)), add(m, mul(c.n, c.hw)), mul(dir, c.ray ? 28 : -28), `${rd(c.hw * 2 / g.frame.k)}`));
-      }
-    });
-
-    if (!g.empty) {
-      const b = g.bounds;
-      const m = 14;
-      const ln = 16;
-      [[b.x, b.y, -1, -1], [b.x + b.w, b.y, 1, -1], [b.x + b.w, b.y + b.h, 1, 1], [b.x, b.y + b.h, -1, 1]].forEach(([x, y, sx, sy]) => {
-        G.marks.push(line({ x: x + sx * m, y }, { x: x + sx * (m + ln), y }, 0.5));
-        G.marks.push(line({ x, y: y + sy * m }, { x, y: y + sy * (m + ln) }, 0.5));
+      ch.forEach((q, j) => {
+        if (j) put(ch[j - 1].r, q.l, q.l - ch[j - 1].r, (v) => C.setChainGap(S().icon, j, v));
+        put(q.l, q.r, q.w, (v) => C.setChainWidth(S().icon, j, v));
       });
-    } else {
-      G.marks.push(text({ x: 0, y: 0 }, 'EMPTY FORM', { size: 14, op: 0.6 }));
+    } else if (p && !l.rot && !s.fRot) {
+      const x1 = X(p.centre.x - p.size.w / raw / 2), x2 = X(p.centre.x + p.size.w / raw / 2);
+      o += hdim(x1, x2, foot + 18, foot + 4, lab(p.size.w), (v) => { cur().w = Math.max(v, 6) / U.size; }, p.size.w);
     }
-
-    const named = allForms().find((p) => sameGeo(p.v, s));
-    const tags = [];
-    if (s.sym !== 'none') tags.push(s.sym === 'rot' ? `ROTATE ${rd(s.symN)}` : 'MIRROR');
-    if (s.round >= 1) tags.push('ROUND');
-    if (s.conOn) tags.push(g.contour === 'pending' ? 'CONTOUR …' : g.contour === 'failed' ? 'CONTOUR —' : 'CONTOUR');
-    if (s.cutOn) tags.push('CUT');
-    if (g.frame.k < 1) tags.push(`${rd(g.frame.k * 100)}%`);
-    G.sheet.push(text({ x: -450, y: 476 }, `FORM / ${named ? escapeText(named.name.toUpperCase()) : 'UNTITLED'}`, { anchor: 'start', size: 12, op: 0.75 }));
-    G.sheet.push(text({ x: 450, y: 476 }, `${s.layers.length} LAYER${s.layers.length > 1 ? 'S' : ''}${tags.length ? ' · ' + tags.join(' · ') : ''}`, { anchor: 'end', size: 12, op: 0.75 }));
-    G.sheet.push(text({ x: 450, y: -476 }, `${rd(s.fRot)}°`, { anchor: 'end', size: 12, op: 0.6 }));
-
-    return L.map((parts, i) => `<g class="layer layer-l${i}">${parts.join('')}</g>`).join('') +
-      Object.keys(G).map((k) => `<g class="layer layer-${k}">${G[k].join('')}</g>`).join('');
+    if (p && !l.rot && !s.fRot) {
+      const y1 = Y(p.centre.y - p.size.h / raw / 2), y2 = Y(p.centre.y + p.size.h / raw / 2), left = X(b.x);
+      if (!(ui.x === 'h' && Math.abs(p.size.h - b.h * raw) < 0.5)) o += vdim(y1, y2, left - 16, left - 4, lab(p.size.h), (v) => { const c = cur(), h = Math.max(v, 6) / U.size; if (C.chain(S().icon)) c.y -= (h - c.h) * U.size / 2 / U.pos; c.h = h; if (c.t === 'circle' && Math.abs(c.w - p.size.h / U.size) < 0.01) c.w = h; }, p.size.h, -1);
+    }
+    o += hdim(X(b.x), X(b.x + b.w), top - 16, top - 4, lab(b.w * raw), null, 0, -18);
+    o += vdim(top, foot, X(b.x + b.w) + 16, X(b.x + b.w) + 4, ui.x === 'h' ? ['X', num(b.h * raw, 1)] : lab(b.h * raw), null, 0, 1);
+    s.layers.forEach((q, i) => {
+      if (!q.sk || q.rot || s.fRot || q.rep !== 'none' || s.sym !== 'none') return;
+      const c = G.layers[i].box[q.sk < 0 ? 1 : 0], x = X(c.x), y = Y(c.y), a = -q.sk * Math.PI / 180, r = 46;
+      o += L(x, y, x, y + r + 8, 0.4, '3 3') + `<path d="M${f1(x)} ${f1(y + r)}A${r} ${r} 0 0 ${a > 0 ? 1 : 0} ${f1(x - r * Math.sin(a))} ${f1(y + r * Math.cos(a))}" fill="none" stroke="currentColor" stroke-opacity=".7"/>`;
+      o += tag(x + Math.sign(a) * 24, y + r - 4, num(Math.abs(q.sk), 1) + '°', '', (v) => { S().icon.layers[i].sk = -Math.sign(a) * clamp(v, -60, 60); }, 'deg:' + num(Math.abs(q.sk), 1));
+    });
+    return o;
   }
 
-  /* ------------------------------------------------------------------ render */
+  let W = null;
+  function drawName() {
+    const n = S().name; W = C.word(n);
+    if (!W.ink.length) return '';
+    if (!drag) fit({ x: 0, y: W.y1, w: W.w, h: W.y2 - W.y1 }, [70, 60, 110, 84]);
+    if (!drag) { const m = view.h * 0.42 / 100; if (view.k > m) { view.k = m; view.x = (view.w - W.w * m) / 2; view.y = view.h / 2 + W.h * m / 2; } }
+    let o = '';
+    if (ui.dims) [0, -W.h].forEach((y) => { o += L(0, Y(y), view.w, Y(y), 0.22); });
+    o += `<path d="${W.d}" transform="${T()}" fill="${S().col.name}"${ui.blue ? ' fill-opacity=".25"' : ''}/>`;
+    if (ui.blue) o += rays(W.d, 1, 0, 0, 34);
+    if (ui.dims) {
+      const y0 = Y(-W.h), h = W.h * view.k; let last = -1e9, low = 0;
+      W.ink.forEach((q, j) => {
+        if (!j) return;
+        const a = W.ink[j - 1], x1 = a.x + a.g.x2, x2 = q.x + q.g.x1, gx = x2 - x1;
+        o += zone('nudge', q.i, X(Math.min(x1, x2)), y0, Math.abs(gx) * view.k, h, 'hz');
+        const m = X((x1 + x2) / 2); low = m - last < 48 && !low ? 1 : 0; if (!low) last = m;
+        o += L(m, Y(0) + 4, m, Y(0) + (low ? 44 : 14), 0.3) + tag(m, Y(0) + (low ? 56 : 26), num(gx / 100, 2), '', (v) => { S().name.nudge[q.i] = (S().name.nudge[q.i] || 0) + v * 100 - gx; }, gx / 100);
+      });
+      o += vdim(Y(-W.h), Y(0), X(0) - 14, X(0) - 3, [num(W.h / 100, 2)], null, 0, -1);
+    }
+    return o;
+  }
 
-  // A direct action by the user ends any build animation or cycle (present.js sets onEdit).
-  function userAct() { if (api.onEdit) api.onEdit(); }
+  /* Logo tab. One drawing fills the canvas; "All" puts the four standard layouts side by side. */
+  let K = null;
+  function drawLogo() {
+    if (S().logo.arr !== 'all') return drawLockup(S().logo.arr, [50, 84, 116, 96], false);
+    const w = view.w / 2, h = (view.h - 58) / 2; let o = '';
+    [['side', 0, 0, 'Side by side'], ['stack', 1, 0, 'Stacked'], ['icon', 0, 1, 'Icon'], ['name', 1, 1, 'Name']].forEach(([a, i, j, t]) => {
+      region(i * w, j * h, w, h); o += drawLockup(a, [44, 72, 48, 72], true);
+      o += `<text x="${f1(i * w + 16)}" y="${f1(j * h + 24)}" font-size="13" fill="currentColor" fill-opacity=".7">${t}</text><rect class="tile" data-tile="${a}" x="${f1(i * w + 4)}" y="${f1(j * h + 4)}" width="${f1(w - 8)}" height="${f1(h - 8)}" rx="8"/>`;
+    });
+    region(0, 0, view.w, view.h);
+    return L(w, 0, w, 2 * h, 0.15) + L(0, h, view.w, h, 0.15) + L(0, 2 * h, view.w, 2 * h, 0.15) + o;
+  }
+  function drawLockup(arr, m, ro) {
+    const s = S(), g = s.logo; K = C.lockup(s, arr);
+    const { ic, nm, mx, my, box: b } = K, out = { x: b.x - mx, y: b.y - my, w: b.w + 2 * mx, h: b.h + 2 * my }, clear = ui.clear && my > 0;
+    if (!drag || ro) fit(clear ? out : K.ink, m);
+    let o = '';
+    if (clear) {
+      const x0 = X(out.x), y0 = Y(out.y), x1 = X(b.x), y1 = Y(b.y), x2 = X(b.x + b.w), y2 = Y(b.y + b.h), x3 = X(out.x + out.w), y3 = Y(out.y + out.h), ring = `M${x0} ${y0}H${x3}V${y3}H${x0}ZM${x1} ${y1}H${x2}V${y2}H${x1}Z`;
+      o += `<path d="${ring}" fill="url(#ht)" fill-rule="evenodd" fill-opacity=".4"/><path d="${ring}" fill="none" stroke="currentColor" stroke-opacity=".3"/>`;
+      if (g.sides === 'icon') [[out.x, out.y], [b.x + b.w, out.y], [out.x, b.y + b.h], [b.x + b.w, b.y + b.h]].forEach(([x, y]) => { o += `<g transform="${T(` translate(${x} ${y}) scale(${g.clear})`)}"><path d="${K.iconD}" transform="${K.iconT}" fill="currentColor" fill-opacity=".22" fill-rule="evenodd"/></g>`; });
+    }
+    if (ui.blue) {
+      if (K.show.icon) o += rays(K.iconD, K.k, K.ix, K.iy, 30);
+      if (K.show.name) o += [nm.y, nm.y + nm.h].map((y) => L(0, Y(y), view.w, Y(y), 0.35, '5 4')).join('');
+    }
+    o += `<g transform="${T()}">${C.paint(K, s.col, ui.blue ? 0.25 : 0)}</g>`;
+    const both = K.show.icon && K.show.name, c = K.cfg;
+    if (both && !ro) {
+      if (arr === 'side') o += zone('gap', 0, X(ic.w), Y(b.y), c.gap * 100 * view.k, b.h * view.k, 'hz');
+      if (arr === 'stack') o += zone('gap', 0, X(b.x), Y(100), b.w * view.k, c.gap * 100 * view.k, 'vz');
+      if (arr === 'free') o += `<rect class="hit free" data-zone="free" data-i="0" x="${f1(X(nm.x))}" y="${f1(Y(nm.y))}" width="${f1(nm.w * view.k)}" height="${f1(nm.h * view.k)}"/>`;
+    }
+    if (ui.dims) {
+      const r = (v) => [num(v / 100, 2) + 'X'], foot = Y(clear ? out.y + out.h : b.y + b.h), right = X(clear ? out.x + out.w : b.x + b.w), left = X(clear ? out.x : b.x), e = (fn) => (ro ? null : fn);
+      const setSize = (v) => { cfg().size = clamp(v / C.word(S().name).h, 0.05, 4); };
+      if (clear) {
+        o += hdim(X(out.x), X(b.x), foot + 14, foot + 3, r(mx), e((v) => { S().logo.clear = clamp(v / (S().logo.sides === 'icon' ? ic.w : 100), 0, 2); }), mx);
+        o += vdim(Y(out.y), Y(b.y), left - 14, left - 3, r(my), e((v) => { S().logo.clear = clamp(v / 100, 0, 2); }), my, -1);
+      }
+      if (both && arr === 'side' && c.gap > 0) o += hdim(X(ic.w), X(nm.x), foot + 14, foot + 3, r(c.gap * 100), e((v) => { cfg().gap = clamp(v / 100, 0, 3); }), c.gap * 100);
+      if (both && arr === 'stack' && c.gap > 0) o += vdim(Y(100), Y(nm.y), right + 14, right + 3, r(c.gap * 100), e((v) => { cfg().gap = clamp(v / 100, 0, 3); }), c.gap * 100, 1);
+      if (both && arr === 'free') {
+        if (nm.x > ic.w + 0.5) o += hdim(X(ic.w), X(nm.x), foot + 14, foot + 3, r(nm.x - ic.w), (v) => { cfg().x = (ic.w + v) / 100; }, nm.x - ic.w);
+        if (nm.y > 100.5) o += vdim(Y(100), Y(nm.y), right + 14, right + 3, r(nm.y - 100), (v) => { cfg().y = 1 + v / 100; }, nm.y - 100, 1);
+      }
+      if (K.show.icon) o += vdim(Y(0), Y(100), left - 14, left - 3, ['X'], null, 0, -1);
+      if (both) o += vdim(Y(nm.y), Y(nm.y + nm.h), right + 14, right + 3, r(nm.h), e(setSize), nm.h, 1);
+    }
+    return o;
+  }
+  const cfg = () => S().logo[S().logo.arr === 'all' ? 'side' : S().logo.arr];
+  // Straight edges of an outline, extended across the canvas.
+  function rays(d, k, ox, oy, min) {
+    return `<g clip-path="url(#vp)">${C.edges(d, min).map((l) => { const x = X(l.x * k + ox), y = Y(l.y * k + oy), z = 3000; return L(x - l.dx * z, y - l.dy * z, x + l.dx * z, y + l.dy * z, 0.35, '5 4'); }).join('')}</g>`;
+  }
 
   let raf = 0;
-  let idleTimer = 0;
-  function changed() {
-    stopMotion();
-    userAct();
-    if (!raf) raf = requestAnimationFrame(() => { raf = 0; render(true); });
+  function draw() { if (!raf) raf = requestAnimationFrame(() => { raf = 0; drawNow(); }); }
+  function drawNow() {
+    const r = stage.getBoundingClientRect(); view.w = r.width; view.h = r.height; region(0, 0, r.width, r.height); dims = [];
+    const bg = S().col.bg, ink = dark(bg) ? '#ffffff' : '#111214';
+    cv.style.background = bg; cv.style.color = ink; cv.style.setProperty('--halo', bg);
+    cv.innerHTML = hatch() + ({ icon: drawIcon, name: drawName, logo: drawLogo }[tab])();
+    syncPanel();
   }
 
-  let gridDrawn = false;
-  let shownD = '';
-  let viewNow = geo();
-
-  function setFill(d) {
-    shownD = d || '';
-    $('form').setAttribute('d', shownD);
-    $('clip-form-path').setAttribute('d', shownD || 'M0 0');
+  /* ------------------------------------------------------------ typing a measurement */
+  let ed = null;
+  function openEdit(i) {
+    const d = dims[i]; if (!d || !d.set) return;
+    const deg = String(d.val).startsWith('deg:'), nm = tab === 'name' && !deg;
+    const unit = deg || nm ? 1 : tab === 'logo' ? 100 : unitX;
+    ed = { set: d.set, unit, was: JSON.stringify(doc) };
+    editor.value = deg ? d.val.slice(4) : num(d.val / unit, nm ? 2 : 3);
+    ed.start = editor.value; ed.step = deg ? 1 : 0.01;
+    editor.style.left = clamp(d.x, 44, view.w - 44) + 'px'; editor.style.top = clamp(d.y, 20, view.h - 20) + 'px';
+    editor.hidden = false; editor.focus(); editor.select();
   }
-
-  // Colours only: never touches geometry.
-  function paint() {
-    $('canvas').style.backgroundColor = state.bg;
-    document.body.style.setProperty('--present-bg', state.bg);
-    document.body.style.setProperty('--present-fg', state.fg);
-    $('sheet').setAttribute('fill', state.bg);
-    $('form').setAttribute('fill', state.fg);
-    $('form-ghost').setAttribute('fill', state.fg);
-    $('hatch-fg').querySelector('line').setAttribute('stroke', state.fg);
-    $('hatch-bg').querySelector('line').setAttribute('stroke', state.bg);
-    $('grid').style.color = state.fg;
-    $('guides').style.color = state.fg;
-    $('guides-knock').style.color = state.bg;
+  function closeEdit() { ed = null; editor.hidden = true; }
+  function applyEdit() {
+    if (!ed) return;
+    const e = ed, v = parseFloat(editor.value.replace(',', '.'));
+    closeEdit();
+    if (isFinite(v) && editor.value !== e.start) { e.set(v * e.unit); commit(); }
+    draw();
   }
+  editor.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    if (e.key === 'Enter') applyEdit();
+    if (e.key === 'Escape') closeEdit();
+    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); const v = parseFloat(editor.value); if (isFinite(v)) editor.value = num(v + (e.key === 'ArrowUp' ? 1 : -1) * ed.step * (e.shiftKey ? 10 : 1)); }
+  });
+  editor.addEventListener('blur', applyEdit);
 
-  // Draw any view (the live state, a tween frame, a build step) without touching controls or the URL.
-  function draw(view, opts) {
-    opts = opts || {};
-    const showGuides = opts.guides || state.guides;
-    const v = Object.assign({}, view, { sel: state.sel });
-    const g = Engine.compose(toSpec(v, { draft: !!opts.draft }));
-    viewNow = clone(v);
-    paint();
-    setFill(g.d);
-    if (!gridDrawn) { $('grid').innerHTML = gridMarkup(); gridDrawn = true; }
-    $('grid').style.display = showGuides ? '' : 'none';
-    if (showGuides) {
-      const m = guidesMarkup(g, v);
-      $('guides').innerHTML = m.replace(/#HATCH/g, '#hatch-fg');
-      $('guides-knock').innerHTML = m.replace(/#HATCH/g, '#hatch-bg');
+  /* ------------------------------------------------------------ dragging */
+  function snapDelta(dx, dy) {     // dx, dy in sheet units; tests centre and box corners against the grid
+    if (!ui.snap || !ui.grid.on || !gridPts.length) return [dx, dy, null];
+    const tol = 9 / view.k, src = drag.anchors;
+    if (C.gridById(ui.grid.id).tile && ui.grid.id !== 'iso' && ui.grid.id !== 'hex' && !ui.grid.rot) {   // square families snap each way on their own
+      let bx = tol, by = tol, ox = 0, oy = 0;
+      const xs = drag.xs || (drag.xs = [...new Set(gridPts.map((p) => +p[0].toFixed(2)))]), ys = drag.ys || (drag.ys = [...new Set(gridPts.map((p) => +p[1].toFixed(2)))]);
+      src.forEach(([x, y]) => { xs.forEach((g) => { const d = g - x - dx; if (Math.abs(d) < Math.abs(bx)) { bx = d; ox = d; } }); ys.forEach((g) => { const d = g - y - dy; if (Math.abs(d) < Math.abs(by)) { by = d; oy = d; } }); });
+      return [dx + ox, dy + oy];
+    }
+    let best = tol, r = [dx, dy];
+    src.forEach(([x, y]) => gridPts.forEach((g) => { const a = g[0] - x - dx, b = g[1] - y - dy, d = Math.hypot(a, b); if (d < best) { best = d; r = [dx + a, dy + b]; } }));
+    return r;
+  }
+  cv.addEventListener('pointerdown', (e) => {
+    if (e.button) return;
+    const t = e.target.closest('[data-dim],[data-handle],[data-zone],[data-hit],[data-tile]');
+    if (!editor.hidden) applyEdit();
+    if (!t) return;
+    if (t.dataset.dim != null) { if (dims[t.dataset.dim].set) { e.preventDefault(); openEdit(+t.dataset.dim); } return; }
+    if (t.dataset.tile) { S().logo.arr = t.dataset.tile; commit(); return; }
+    e.preventDefault(); cv.setPointerCapture(e.pointerId);
+    const base = { sx: e.clientX, sy: e.clientY };
+    if (t.dataset.zone) {
+      const i = +t.dataset.i;
+      drag = Object.assign(base, { kind: t.dataset.zone, i, was: t.dataset.zone === 'gap' ? cfg().gap : t.dataset.zone === 'free' ? { ...cfg() } : S().name.nudge[i] || 0, K });
     } else {
-      $('guides').innerHTML = '';
-      $('guides-knock').innerHTML = '';
+      if (t.dataset.hit != null && +t.dataset.hit !== sel) { sel = +t.dataset.hit; buildPanel(); }
+      const l = cur(), p = G.layers[sel], b = G.bounds;
+      drag = Object.assign(base, { kind: t.dataset.handle != null ? 'size' : 'move', h: +t.dataset.handle, frame: { cx: G.frame.cx, cy: G.frame.cy, k: G.frame.k }, box: { x: b.x, y: b.y, w: b.w, h: b.h }, was: Object.assign({}, l), u: p.u, v: p.v });
+      drag.anchors = drag.kind === 'size' ? [[p.box[drag.h].x, p.box[drag.h].y]] : [[p.centre.x, p.centre.y]].concat(p.box.map((c) => [c.x, c.y]));
     }
-    $('handles').innerHTML = handlesMarkup(g);
-    previews(g);
-    return g;
-  }
-
-  // draft = a quick frame while things move; the full form (contour lines) follows when idle.
-  function render(draft) {
-    last = draw(state, { draft });
-    updateRef();
-    const steps = recipe(state);
-    $('recipe').innerHTML = steps.map((t, i) => `<li data-step="${i}"><span class="n">${i + 1}</span>${t.text}</li>`).join('');
-    $('canvas-title').textContent = 'Form: ' + steps.map((t) => t.text).join(', ');
-    writeHash();
-    clearTimeout(idleTimer);
-    if (last.contour === 'pending') idleTimer = setTimeout(() => { if (!drag && !motion) render(false); }, 220);
-  }
-
-  // The same form stopped after each layer and each stage, in the full form's frame.
-  function stages(s) {
-    const v = Object.assign({}, s, { sel: state.sel });
-    const full = Engine.compose(toSpec(v));
-    const at = (stop) => Engine.compose(toSpec(v, { stop })).d;
-    return {
-      layer: s.layers.map((_, i) => at(i)),
-      sym: at('sym'),
-      round: at('round'),
-      contour: at('contour'),
-      full: full.d,
-    };
-  }
-
-  /* ------------------------------------------------------------------ small-size preview */
-
-  const PREVIEW_SIZES = [16, 32, 64];
-  function previews(g) {
-    const box = $('sizes');
-    if (!box) return;
-    if (!box.childElementCount) {
-      PREVIEW_SIZES.forEach((n) => {
-        const f = el('figure', { class: 'size' });
-        const c = el('canvas', { width: n, height: n, 'data-n': n, 'aria-label': `${n} pixel preview` });
-        c.style.width = c.style.height = n + 'px';
-        f.append(c, el('figcaption', {}, String(n)));
-        box.append(f);
-      });
-    }
-    const b = g.bounds;
-    const side = Math.max(b.w, b.h) * 1.18 || 1;
-    let path = null;
-    try { path = new Path2D(g.d || ''); } catch (e) { path = null; }
-    box.querySelectorAll('canvas').forEach((c) => {
-      const n = Number(c.dataset.n);
-      const x = c.getContext('2d');
-      x.setTransform(1, 0, 0, 1, 0, 0);
-      x.fillStyle = state.bg;
-      x.fillRect(0, 0, n, n);
-      if (!path || g.empty) return;
-      const k = n / side;
-      x.setTransform(k, 0, 0, k, n / 2 - (b.x + b.w / 2) * k, n / 2 - (b.y + b.h / 2) * k);
-      x.fillStyle = state.fg;
-      x.fill(path, 'evenodd');
-    });
-  }
-
-  /* ------------------------------------------------------------------ motion: smooth moves between forms */
-
-  const NUM_FORM = FORM_KEYS.filter((k) => !['sym', 'cutM', 'cutOn', 'conOn', 'centre'].includes(k));
-  const NUM_LAYER = LAYER_KEYS.filter((k) => !LAYER_ENUMS.includes(k));
-  const CUT_KEYS = ['cutM', 'cutN', 'cutA', 'cutP', 'cutG', 'cutT'];
-  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
-  const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
-  let motion = null;
-
-  function stopMotion() {
-    if (!motion) return;
-    cancelAnimationFrame(motion.raf);
-    const m = motion;
-    motion = null;
-    m.done();
-  }
-
-  function clearFade() {
-    $('form-ghost').setAttribute('d', '');
-    $('form-ghost').style.opacity = '';
-    $('form').style.opacity = '';
-    $('guides').style.opacity = '';
-    $('guides-knock').style.opacity = '';
-  }
-
-  // Numbers glide; a change of shape, operation, repeat, symmetry, contour or layer count
-  // glides what it can and then cross-fades. A cut switched on or off grows from zero width.
-  function transitionTo(target, dur) {
-    stopMotion();
-    const a = clone(viewNow);
-    Object.assign(state, clone(target));
-    sync();
-    const b = clone(state);
-    if (dur === 0 || reduced.matches) { render(false); return Promise.resolve(); }
-
-    if (a.cutOn !== b.cutOn) {
-      if (!a.cutOn) { CUT_KEYS.forEach((k) => { a[k] = b[k]; }); a.cutOn = 1; a.cutW = 0; a.cutT = 0; }
-      else { CUT_KEYS.forEach((k) => { b[k] = a[k]; }); b.cutOn = 1; b.cutW = 0; b.cutT = 0; }
-    }
-    const sameLayers = a.layers.length === b.layers.length;
-    const fade = !sameLayers || a.sym !== b.sym || a.cutM !== b.cutM || a.conOn !== b.conOn ||
-      a.layers.some((L, i) => LAYER_ENUMS.some((k) => L[k] !== b.layers[i][k]));
-    const SPLIT = !fade ? 1 : sameLayers ? 0.6 : 0;
-    const D = dur || (fade ? 1000 : 760);
-
-    return new Promise((resolve) => {
-      const t0 = performance.now();
-      let swapped = false;
-      const lerpView = (e) => {
-        const v = clone(fade ? a : b);
-        NUM_FORM.forEach((k) => { v[k] = a[k] + (b[k] - a[k]) * e; });
-        v.layers.forEach((L, i) => NUM_LAYER.forEach((k) => { L[k] = a.layers[i][k] + (b.layers[i][k] - a.layers[i][k]) * e; }));
-        return v;
-      };
-      const step = (now) => {
-        const t = Math.min(1, (now - t0) / D);
-        if (SPLIT > 0 && t < SPLIT) {
-          draw(lerpView(ease(t / SPLIT)), { draft: true });
-        } else if (fade) {
-          if (!swapped) {
-            swapped = true;
-            $('form-ghost').setAttribute('d', shownD);
-            draw(b, { draft: true });
-          }
-          const e = ease(SPLIT >= 1 ? 1 : (t - SPLIT) / (1 - SPLIT));
-          $('form-ghost').style.opacity = String(1 - e);
-          $('form').style.opacity = String(e);
-          $('guides').style.opacity = String(e);
-          $('guides-knock').style.opacity = String(e);
-        } else {
-          draw(lerpView(ease(t)), { draft: true });
-        }
-        if (t < 1) { motion.raf = requestAnimationFrame(step); return; }
-        motion = null;
-        clearFade();
-        render(false);
-        resolve();
-      };
-      motion = { raf: requestAnimationFrame(step), done: () => { clearFade(); render(false); resolve(); } };
-    });
-  }
-
-  /* ------------------------------------------------------------------ randomize */
-
-  // Random within limits that tend to read as icons: stepped angles, centred or axis-aligned
-  // offsets, sensible repeats, occasional symmetry, rounding, contour or a third layer;
-  // rejects empty, tiny or shattered results and anything close to the Draft Standard mark.
-  function nearDraftMark(s) {
-    if (s.layers.length !== 2 || s.sym !== 'none') return false;
-    const [a, b] = s.layers;
-    if (a.t !== 'rect' || b.t !== 'rect' || a.rep !== 'none' || b.rep !== 'none') return false;
-    if (a.rot % 90 || b.rot % 90 || a.sk || b.sk) return false;
-    const offset = Math.abs(b.x - a.x) > 0.5 && Math.abs(b.y - a.y) > 0.5;
-    if (offset && b.op !== 'intersect') return true;                                        // two offset squares
-    if (Math.abs(b.x - a.x) < 0.5 && Math.abs(b.y - a.y) < 0.5 && b.op === 'subtract' && s.cutOn) return true; // cut frame
-    return false;
-  }
-
-  function randomForm() {
-    const rnd = Math.random;
-    const pick = (a) => a[Math.floor(rnd() * a.length)];
-    const R = (lo, hi, step) => { step = step || 1; return Math.round((lo + rnd() * (hi - lo)) / step) * step; };
-    for (let tries = 0; tries < 60; tries++) {
-      const v = Object.assign({}, LEGACY);
-      v.aT = pick(['rect', 'rect', 'circle', 'poly']);
-      v.aN = pick([3, 5, 6, 8]);
-      v.aW = R(60, 86, 2);
-      v.aH = rnd() < 0.75 ? v.aW : R(40, 90, 2);
-      v.aR = pick([0, 8, 20, 35, 60, 100]);
-      v.aRot = pick([0, 0, 0, 15, 30, 45]);
-      v.aSk = rnd() < 0.2 ? pick([-30, -20, 20, 30]) : 0;
-      v.bT = pick(['rect', 'circle', 'circle', 'poly']);
-      v.bN = pick([3, 4, 5, 6]);
-      v.bR = pick([0, 20, 50, 100]);
-      v.bRot = pick([0, 0, 30, 45, 90]);
-      v.rep = pick(['none', 'none', 'radial', 'radial', 'row', 'grid']);
-      if (v.rep === 'radial') {
-        v.repN = pick([3, 4, 5, 6, 8]); v.bS = R(25, 60, 5); v.bX = 0; v.bY = -R(30, 70, 5);
-      } else if (v.rep === 'row') {
-        v.repN = pick([2, 3, 4]); v.bS = R(15, 35, 5); v.repG = R(130, 200, 10); v.bX = 0; v.bY = pick([0, 0, -30, 30]);
-      } else if (v.rep === 'grid') {
-        v.repN = pick([2, 3]); v.bS = R(14, 26, 2); v.repG = R(140, 200, 10); v.bX = 0; v.bY = 0;
-      } else {
-        v.bS = R(40, 100, 5);
-        const axis = pick(['centre', 'centre', 'x', 'y', 'diag']);
-        const d = R(20, 60, 5) * (rnd() < 0.5 ? -1 : 1);
-        v.bX = axis === 'x' || axis === 'diag' ? d : 0;
-        v.bY = axis === 'y' || axis === 'diag' ? d : 0;
-      }
-      v.op = pick(['subtract', 'subtract', 'exclude', 'union', 'intersect']);
-      v.mir = v.rep === 'none' && rnd() < 0.3 ? pick(['x', 'y', 'xy']) : 'none';
-      v.cutOn = rnd() < 0.4 ? 1 : 0;
-      v.cutM = rnd() < 0.6 ? 'parallel' : 'radial';
-      v.cutN = v.cutM === 'parallel' ? pick([1, 1, 2, 3, 5]) : pick([2, 3, 4, 6]);
-      v.cutA = pick([0, 30, 45, 60, 90, 135]);
-      v.cutW = R(5, 14);
-      v.cutG = R(30, 60, 5);
-      const s = fromLegacy(v);
-      s.centre = state.centre;
-      if (s.sym === 'none' && v.rep === 'none' && rnd() < 0.25) { s.sym = 'rot'; s.symN = pick([2, 3, 4, 5, 6]); }
-      if (rnd() < 0.35) s.round = pick([4, 6, 8, 12]);
-      if (s.cutOn && s.cutM === 'radial' && rnd() < 0.4) s.cutT = pick([10, 20, 30]);
-      if (rnd() < 0.2) { const w = R(12, 24, 2); s.layers.push(layer({ t: pick(['circle', 'rect']), w, h: w, r: 40, op: 'subtract' })); }
-      if (!s.cutOn && s.sym !== 'rot' && rnd() < 0.15) { s.conOn = 1; s.conN = pick([2, 3]); s.conW = pick([8, 10, 12]); s.conG = pick([3, 4]); }
-      if (nearDraftMark(s)) continue;
-      const g = Engine.compose(toSpec(Object.assign({}, s, { sel: 0 }), { draft: true }));
-      if (g.empty || Math.max(g.bounds.w, g.bounds.h) < 250) continue;
-      if ((g.d.match(/M/gi) || []).length > 40) continue;
-      return s;
-    }
-    return null;
-  }
-
-  function randomize() {
-    const s = randomForm();
-    if (!s) { status('Try again'); return Promise.resolve(); }
-    basePreset = { id: 'random', name: 'Random', v: s };
-    state.sel = Math.min(state.sel, s.layers.length - 1);
-    return transitionTo(s);
-  }
-
-  /* ------------------------------------------------------------------ direct manipulation: drag layers on the canvas */
-
-  const SHEET_UNITS = 1000;
-  let drag = null;
-  let hasSelection = false;
-
-  const pxUnits = () => SHEET_UNITS / (($('canvas').getBoundingClientRect().width) || SHEET_UNITS);
-
-  // Invisible hit areas per layer (later layers on top), plus the selected layer's box and handles.
-  function handlesMarkup(g) {
-    const out = g.layers.map((p, i) => `<path class="hit" data-hit="${i}" d="${p.hit}"/>`);
-    const p = g.layers[state.sel];
-    if (!p || !hasSelection) return out.join('');
-    const u = pxUnits();
-    const box = p.box;
-    out.push(`<path class="sel-box" d="M${box.map((q) => `${f1(q.x)} ${f1(q.y)}`).join('L')}Z"/>`);
-    const top = mid(box[0], box[1]);
-    const knob = sub(top, mul(p.v, 30 * u));
-    out.push(`<line class="sel-stem" x1="${f1(top.x)}" y1="${f1(top.y)}" x2="${f1(knob.x)}" y2="${f1(knob.y)}"/>`);
-    out.push(`<circle class="h h-rot" data-h="rot" cx="${f1(knob.x)}" cy="${f1(knob.y)}" r="${f1(5.5 * u)}"/>`);
-    const hs = 9 * u;
-    box.forEach((q) => out.push(`<rect class="h h-size" data-h="size" x="${f1(q.x - hs / 2)}" y="${f1(q.y - hs / 2)}" width="${f1(hs)}" height="${f1(hs)}"/>`));
-    out.push(`<text class="sel-tag" x="${f1(p.centre.x)}" y="${f1(p.centre.y)}" dominant-baseline="central" text-anchor="middle" font-size="${f1(11 * u)}">${state.sel + 1}</text>`);
-    return out.join('');
-  }
-
-  function sheetPoint(e) {
-    const svg = $('canvas');
-    const q = svg.createSVGPoint();
-    q.x = e.clientX;
-    q.y = e.clientY;
-    const r = q.matrixTransform(svg.getScreenCTM().inverse());
-    return { x: r.x, y: r.y };
-  }
-
-  // Sheet point -> composition coordinates (undo the frame: rotate, scale, centre).
-  function toRaw(p, fr) {
-    const a = (-fr.rot * Math.PI) / 180;
-    const x = p.x * Math.cos(a) - p.y * Math.sin(a);
-    const y = p.x * Math.sin(a) + p.y * Math.cos(a);
-    return { x: x / fr.k + fr.cx, y: y / fr.k + fr.cy };
-  }
-
-  // Composition offset from a shape's centre -> its own unrotated, unskewed axes.
-  function toLocal(d, rot, skew) {
-    const a = (-rot * Math.PI) / 180;
-    const x = d.x * Math.cos(a) - d.y * Math.sin(a);
-    const y = d.x * Math.sin(a) + d.y * Math.cos(a);
-    return { x: x - Math.tan((skew * Math.PI) / 180) * y, y };
-  }
-
-  function clampKey(k, v) {
-    const r = RANGES[k];
-    v = Math.round(v);
-    return r ? Math.min(r.max, Math.max(r.min, v)) : v;
-  }
-
-  function onDown(e) {
-    if (e.button !== 0 || document.body.classList.contains('present')) return;
-    const t = e.target.closest('[data-hit],[data-h]');
-    if (!t) { if (hasSelection) { hasSelection = false; render(); } return; }
-    e.preventDefault();
-    stopMotion();
-    userAct();
-    pushUndo();
-    const fr = last.frame;
-    const which = t.dataset.h ? state.sel : Number(t.dataset.hit);
-    drag = {
-      mode: t.dataset.h || 'move', which, wasSel: hasSelection ? state.sel : -1,
-      start: Object.assign({}, state.layers[which]), fr,
-      p0: toRaw(sheetPoint(e), fr), x0: e.clientX, y0: e.clientY, moved: false,
-    };
-    frozenFrame = { cx: fr.cx, cy: fr.cy, k: fr.k };
-    state.sel = which;
-    hasSelection = true;
-    try { $('canvas').setPointerCapture(e.pointerId); } catch (err) { /* capture unavailable: moves still arrive over the canvas */ }
-    document.body.classList.add('dragging');
-    sync();
-    render(true);
-  }
-
-  function onMove(e) {
+    draw();
+  });
+  cv.addEventListener('pointermove', (e) => {
     if (!drag) return;
-    if (!drag.moved && Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) < 3) return;
+    let dx = (e.clientX - drag.sx) / view.k, dy = (e.clientY - drag.sy) / view.k;
+    if (!drag.moved && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 3) return;
     drag.moved = true;
-    const s0 = drag.start;
-    const p = toRaw(sheetPoint(e), drag.fr);
-    const c = { x: s0.x * POS_U, y: s0.y * POS_U };
-    const L = state.layers[drag.which];
-    const next = {};
-    if (drag.mode === 'move') {
-      let dx = p.x - drag.p0.x;
-      let dy = p.y - drag.p0.y;
-      if (e.shiftKey) {                       // snap the shape's centre to the 25-unit grid
-        dx = Math.round((c.x + dx) / 25) * 25 - c.x;
-        dy = Math.round((c.y + dy) / 25) * 25 - c.y;
-      }
-      next.x = s0.x + dx / POS_U;
-      next.y = s0.y + dy / POS_U;
-    } else if (drag.mode === 'size') {        // resize about the centre; Shift keeps proportions
-      const l = toLocal({ x: p.x - c.x, y: p.y - c.y }, s0.rot, s0.sk);
-      let w = 2 * Math.abs(l.x) / SIZE_U;
-      let h = 2 * Math.abs(l.y) / SIZE_U;
-      if (e.shiftKey) { const k = Math.max(w / s0.w, h / s0.h); w = s0.w * k; h = s0.h * k; }
-      next.w = w;
-      next.h = h;
-    } else {
-      let ang = (Math.atan2(p.y - c.y, p.x - c.x) * 180) / Math.PI + 90;
-      if (e.shiftKey) ang = Math.round(ang / 15) * 15;
-      next.rot = ((ang + 540) % 360) - 180;
+    if (drag.kind === 'nudge') S().name.nudge[drag.i] = drag.was + dx;
+    else if (drag.kind === 'gap') cfg().gap = clamp(drag.was + (S().logo.arr === 'side' ? dx : dy) / 100, 0, 3);
+    else if (drag.kind === 'free') {          // line up with the icon's edges and middle
+      const { ic, nm } = drag.K, near = (v, at) => at.reduce((a, b) => (Math.abs(b - v) < Math.abs(a - v) ? b : a)), tol = 7 / view.k;
+      let x = drag.was.x * 100 + dx, y = drag.was.y * 100 + dy; const nx = near(x, [0, (ic.w - nm.w) / 2, ic.w - nm.w, ic.w, -nm.w]), ny = near(y, [0, (100 - nm.h) / 2, 100 - nm.h, 100, -nm.h]);
+      if (Math.abs(nx - x) < tol) x = nx; if (Math.abs(ny - y) < tol) y = ny;
+      cfg().x = clamp(x / 100, -20, 20); cfg().y = clamp(y / 100, -20, 20);
     }
-    Object.keys(next).forEach((k) => { L[k] = clampKey('L.' + k, next[k]); });
-    sync();
-    if (!raf) raf = requestAnimationFrame(() => { raf = 0; render(true); });
-  }
-
-  function onUp(e) {
-    if (!drag) return;
-    const d = drag;
-    drag = null;
-    frozenFrame = null;
-    document.body.classList.remove('dragging');
-    try { $('canvas').releasePointerCapture(e.pointerId); } catch (err) { /* already released */ }
-    if (!d.moved) {
-      dropUndoIfSame();
-      // Clicking the selected layer again picks the next one underneath, if any.
-      if (d.mode === 'move' && d.wasSel === d.which) {
-        const under = document.elementsFromPoint(e.clientX, e.clientY)
-          .filter((x) => x.dataset && x.dataset.hit != null).map((x) => Number(x.dataset.hit));
-        const below = under.filter((i) => i < d.which);
-        if (below.length) state.sel = Math.max(...below);
-        else if (under.length) state.sel = Math.max(...under);
-        sync();
+    else {
+      const l = cur(), w = drag.was, k = drag.frame.k, rot = -(S().icon.fRot * Math.PI) / 180;
+      if (drag.kind === 'move' && e.shiftKey) { if (Math.abs(dx) > Math.abs(dy)) dy = 0; else dx = 0; }
+      [dx, dy] = snapDelta(dx, dy);
+      const rx = (dx * Math.cos(rot) - dy * Math.sin(rot)) / k, ry = (dx * Math.sin(rot) + dy * Math.cos(rot)) / k;
+      if (drag.kind === 'move') { l.x = w.x + rx / U.pos; l.y = w.y + ry / U.pos; }
+      else {
+        const sx = drag.h === 1 || drag.h === 2 ? 1 : -1, sy = drag.h >= 2 ? 1 : -1, det = drag.u.x * drag.v.y - drag.u.y * drag.v.x || 1;
+        let a = (dx * drag.v.y - dy * drag.v.x) / det * sx / k, c = (drag.u.x * dy - drag.u.y * dx) / det * sy / k;
+        const W1 = w.w * U.size, H1 = w.h * U.size;
+        if (e.shiftKey || w.t === 'circle' && Math.abs(W1 - H1) < 0.5 && !e.altKey) { const f = Math.max((W1 + a) / W1, (H1 + c) / H1); a = W1 * (f - 1); c = H1 * (f - 1); }
+        a = Math.max(a, 8 - W1); c = Math.max(c, 8 - H1);
+        l.w = (W1 + a) / U.size; l.h = (H1 + c) / U.size;
+        const ur = rotv(drag.u, rot), vr = rotv(drag.v, rot), vs = 1 / Math.max(Math.cos(w.sk * Math.PI / 180), 0.3);
+        l.x = w.x + (ur.x * a * sx / 2 + vr.x * vs * c * sy / 2) / U.pos; l.y = w.y + (ur.y * a * sx / 2 + vr.y * vs * c * sy / 2) / U.pos;
       }
     }
-    render(false);
+    draw();
+  });
+  const rotv = (v, a) => ({ x: v.x * Math.cos(a) - v.y * Math.sin(a), y: v.x * Math.sin(a) + v.y * Math.cos(a) });
+  const endDrag = () => { if (!drag) return; const m = drag.moved; drag = null; if (m) commit(); draw(); };
+  cv.addEventListener('pointerup', endDrag); cv.addEventListener('pointercancel', endDrag);
+  cv.addEventListener('dblclick', (e) => { const z = e.target.closest('[data-zone=nudge]'); if (z) { delete S().name.nudge[z.dataset.i]; commit(); } });
+  cv.addEventListener('keydown', (e) => { const d = e.target.closest('[data-dim]'); if (d && e.key === 'Enter') { e.preventDefault(); openEdit(+d.dataset.dim); } });
+
+  /* ------------------------------------------------------------ panel */
+  let binds = [];
+  const html = (s) => { const t = document.createElement('template'); t.innerHTML = s.trim(); return t.content.firstElementChild; };
+  function sec(title, extra) { const s = html(`<section class="sec">${title ? `<h2><span>${title}</span></h2>` : ''}</section>`); if (extra) s.querySelector('h2').append(extra); panel.append(s); return s; }
+  function slider(o) {        // o: label, min, max, step, get, set, unit, d
+    const f = html(`<div class="f"><label>${o.label}</label><input type="range" min="${o.min}" max="${o.max}" step="${o.step || 1}" aria-label="${o.label}"><input type="text" aria-label="${o.label} value"></div>`), [r, t] = f.querySelectorAll('input');
+    r.addEventListener('input', () => { o.set(+r.value); draw(); }); r.addEventListener('change', commit);
+    t.addEventListener('focus', () => t.select());
+    t.addEventListener('keydown', (e) => { if (e.key === 'Enter') t.blur(); });
+    t.addEventListener('change', () => { const v = parseFloat(t.value); if (isFinite(v)) { o.set(o.free ? Math.max(v, o.min) : clamp(v, o.min, o.max)); commit(); } draw(); });
+    const b = () => { const v = o.get(); r.value = v; if (document.activeElement !== t) t.value = num(v, o.d == null ? 0 : o.d) + (o.unit || ''); };
+    (o.binds || binds).push(b); b(); return f;
   }
-
-  function nudge(dx, dy) {
-    pushUndo();
-    const L = cur();
-    L.x = clampKey('L.x', L.x + dx);
-    L.y = clampKey('L.y', L.y + dy);
-    sync();
-    changed();
+  function seg(opts, get, set, cls, label) {
+    const s = html(`<div class="seg ${cls || ''}" role="group" aria-label="${label || ''}">${opts.map((o) => `<button data-v="${o[0]}" title="${o[2] || ''}"${o[2] ? ` aria-label="${o[2]}"` : ''}>${o[1]}</button>`).join('')}</div>`);
+    s.addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) { set(b.dataset.v); commit(); all(); } });
+    const b = () => s.querySelectorAll('button').forEach((q) => q.setAttribute('aria-pressed', String(q.dataset.v === String(get())))); binds.push(b); b(); return s;
   }
+  function row(label, node) { const f = html(`<div class="f two"><span>${label}</span></div>`); f.append(node); return f; }
+  function sw(label, get, set, aria) { const s = html(`<label class="sw"><input type="checkbox"${aria ? ` aria-label="${aria}"` : ''}${get() ? ' checked' : ''}><i></i>${label}</label>`); s.firstChild.addEventListener('change', (e) => { set(e.target.checked); draw(); }); return s; }
+  const IC = { rect: '<rect x="2.5" y="2.5" width="11" height="11" rx="2"/>', circle: '<circle cx="8" cy="8" r="5.8"/>', poly: '<path d="M8 2.2 13.1 5.1V10.9L8 13.8 2.9 10.9V5.1Z"/>' };
+  const NM = { rect: 'Square', circle: 'Circle', poly: 'Polygon' }, XI = '<svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.5"><path d="m1 1 8 8M9 1 1 9"/></svg>';
+  const ic = (t) => `<svg class="ic" viewBox="0 0 16 16">${IC[t]}</svg>`;
+  const mini = (v) => { const g = C.compose(v), m = Math.max(g.bounds.w, g.bounds.h); return `<svg viewBox="${g.bounds.x + (g.bounds.w - m) / 2} ${g.bounds.y + (g.bounds.h - m) / 2} ${m} ${m}" aria-hidden="true"><path d="${g.d}" fill="#111214" fill-rule="evenodd"/></svg>`; };
 
-  /* ------------------------------------------------------------------ undo / redo (geometry only) */
-
-  const undoStack = [];
-  const redoStack = [];
-
-  function pushUndo() {
-    const s = geo();
-    const top = undoStack[undoStack.length - 1];
-    if (top && sameGeo(top, s)) return;
-    undoStack.push(s);
-    if (undoStack.length > 100) undoStack.shift();
-    redoStack.length = 0;
-  }
-  function dropUndoIfSame() {
-    const top = undoStack[undoStack.length - 1];
-    if (top && sameGeo(top, state)) undoStack.pop();
-  }
-  function restore(from, to) {
-    if (!from.length) return status('Nothing to undo');
-    to.push(geo());
-    Object.assign(state, from.pop());
-    stopMotion();
-    userAct();
-    sync();
-    render(false);
-  }
-  const undo = () => restore(undoStack, redoStack);
-  const redo = () => restore(redoStack, undoStack);
-
-  /* ------------------------------------------------------------------ export */
-
-  function exportMarkup() {
-    const g = last;
-    const fg = state.fg;
-    const bg = state.bg;
-    const parts = ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="-500 -500 1000 1000" width="1000" height="1000">'];
-    if (state.xBg) parts.push(`<rect x="-500" y="-500" width="1000" height="1000" fill="${bg}"/>`);
-    const guides = state.xGuides ? guidesMarkup(g, state) : '';
-    if (guides) {
-      parts.push('<defs>' +
-        `<pattern id="hatch-fg" patternUnits="userSpaceOnUse" width="9" height="9" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="9" stroke="${fg}" stroke-width="1.2"/></pattern>` +
-        `<pattern id="hatch-bg" patternUnits="userSpaceOnUse" width="9" height="9" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="9" stroke="${bg}" stroke-width="1.2"/></pattern>` +
-        `<clipPath id="form-clip"><path d="${g.d}" clip-rule="evenodd"/></clipPath></defs>`);
-      parts.push(`<g id="grid">${gridMarkup().replace(/currentColor/g, fg)}</g>`);
-    }
-    parts.push(`<path id="form" d="${g.d}" fill="${fg}" fill-rule="evenodd"/>`);
-    if (guides) {
-      parts.push(`<g id="construction">${guides.replace(/currentColor/g, fg).replace(/#HATCH/g, '#hatch-fg')}</g>`);
-      parts.push(`<g id="construction-knockout" clip-path="url(#form-clip)">${guides.replace(/currentColor/g, bg).replace(/#HATCH/g, '#hatch-bg')}</g>`);
-    }
-    parts.push('</svg>');
-    return parts.join('\n');
-  }
-
-  let statusTimer = 0;
-  function status(msg) {
-    $('status').textContent = msg;
-    clearTimeout(statusTimer);
-    statusTimer = setTimeout(() => { $('status').textContent = ''; }, 1800);
-  }
-
-  // Exports always use the full form (contour lines included), never a draft frame.
-  function finalForm() {
-    if (last && last.contour === 'pending') render(false);
-    return last;
-  }
-
-  async function copySVG() {
-    const g = finalForm();
-    if (!g || g.empty) return status('Nothing to copy');
-    const svg = exportMarkup();
-    try {
-      await navigator.clipboard.writeText(svg);
-    } catch (e) {
-      const t = el('textarea', { style: 'position:fixed;opacity:0' });
-      t.value = svg;
-      document.body.append(t);
-      t.select();
-      document.execCommand('copy');
-      t.remove();
-    }
-    status('SVG copied');
-  }
-
-  function saveBlob(blob, name) {
-    const a = el('a', { href: URL.createObjectURL(blob), download: name });
-    document.body.append(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-  }
-
-  function fileStem() {
-    const named = allForms().find((p) => sameGeo(p.v, state));
-    const base = named ? named.name.toLowerCase().replace(/[^a-z0-9]+/g, '-') : Date.now().toString(36);
-    return `form-lab-${base}`;
-  }
-
-  function downloadSVG() {
-    const g = finalForm();
-    if (!g || g.empty) return status('Nothing to export');
-    saveBlob(new Blob([exportMarkup()], { type: 'image/svg+xml' }), `${fileStem()}.svg`);
-    status('SVG saved');
-  }
-
-  // PNG = the exported SVG rasterised, so it matches the vector file exactly.
-  function downloadPNG() {
-    const g = finalForm();
-    if (!g || g.empty) return status('Nothing to export');
-    const size = Number(state.xSize) || 1024;
-    const url = URL.createObjectURL(new Blob([exportMarkup()], { type: 'image/svg+xml' }));
-    const img = new Image();
-    img.onload = () => {
-      const c = document.createElement('canvas');
-      c.width = c.height = size;
-      c.getContext('2d').drawImage(img, 0, 0, size, size);
-      URL.revokeObjectURL(url);
-      c.toBlob((blob) => {
-        if (!blob) return status('PNG failed');
-        saveBlob(blob, `${fileStem()}-${size}.png`);
-        status(`PNG ${size} saved`);
-      }, 'image/png');
-    };
-    img.onerror = () => { URL.revokeObjectURL(url); status('PNG failed'); };
-    img.src = url;
-  }
-
-  /* ------------------------------------------------------------------ URL state (shareable links) */
-
-  const b64 = {
-    enc: (o) => btoa(unescape(encodeURIComponent(JSON.stringify(o)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''),
-    dec: (s) => JSON.parse(decodeURIComponent(escape(atob(s.replace(/-/g, '+').replace(/_/g, '/'))))),
-  };
-  const round2 = (n) => Math.round(n * 100) / 100;
-
-  let hashTimer = 0;
-  function writeHash() {
-    clearTimeout(hashTimer);
-    hashTimer = setTimeout(() => {
-      const g = geo();
-      g.layers = g.layers.map((L) => { const o = {}; LAYER_KEYS.forEach((k) => { o[k] = typeof L[k] === 'number' ? round2(L[k]) : L[k]; }); return o; });
-      const payload = { v: 5, f: g, fg: state.fg.replace('#', ''), bg: state.bg.replace('#', ''), gd: state.guides };
-      history.replaceState(null, '', '#s=' + b64.enc(payload));
-    }, 150);
-  }
-
-  function validated(v) {
-    const o = normalise(v);
-    o.layers.forEach((L) => {
-      LAYER_ENUMS.forEach((k) => { const opts = ENUMS['L.' + k]; if (!opts.some((x) => x.id === L[k])) L[k] = LAYER[k]; });
-      NUM_LAYER.forEach((k) => { const n = Number(L[k]); L[k] = Number.isFinite(n) ? n : LAYER[k]; });
+  function panelIcon() {
+    const rb = html('<button class="btn mini">Random</button>'); rb.onclick = () => { S().icon = C.randomIcon(); sel = 0; commit(); };
+    let s = sec('Start from', rb); const st = html('<div class="starts"></div>'); s.append(st);
+    C.STARTS.forEach((p) => { const b = html(`<button title="${p.name}" aria-label="${p.name}">${mini(p.v)}</button>`); b.onclick = () => { S().icon = C.clone(p.v); sel = 0; commit(); }; st.append(b); });
+    if (saved.length) { s = sec('Your saved icons'); const q = html('<div class="starts"></div>'); s.append(q); saved.forEach((p) => { const b = html(`<button title="${esc(p.name)}" aria-label="${esc(p.name)}">${mini(p.v)}</button>`); b.onclick = () => { S().icon = C.clone(p.v); sel = 0; commit(); }; q.append(b); }); }
+    s = sec('Shapes');
+    S().icon.layers.forEach((l, i) => {
+      const r = html(`<div class="shape${i === sel ? ' on' : ''}">${ic(l.t)}<button class="name">${NM[l.t]} ${i + 1}</button>${i ? `<select aria-label="How shape ${i + 1} combines">${[['union', 'Add'], ['subtract', 'Cut out'], ['intersect', 'Keep overlap'], ['exclude', 'Remove overlap']].map((o) => `<option value="${o[0]}"${l.op === o[0] ? ' selected' : ''}>${o[1]}</option>`).join('')}</select>` : '<span></span>'}${S().icon.layers.length > 1 ? `<button class="x" aria-label="Delete shape ${i + 1}">${XI}</button>` : '<span></span>'}</div>`);
+      r.addEventListener('click', (e) => { if (e.target.closest('select')) return; if (e.target.closest('.x')) return del(i); sel = i; buildPanel(); draw(); });
+      const q = r.querySelector('select'); if (q) q.onchange = () => { l.op = q.value; commit(); };
+      s.append(r);
     });
-    if (!SYMS.some((x) => x.id === o.sym)) o.sym = 'none';
-    if (!CUTMODES.some((x) => x.id === o.cutM)) o.cutM = 'parallel';
-    NUM_FORM.concat(['cutOn', 'conOn', 'centre']).forEach((k) => { const n = Number(o[k]); o[k] = Number.isFinite(n) ? n : FORM[k]; });
-    return o;
+    if (S().icon.layers.length < 6) {
+      const a = html(`<div class="adds">${Object.keys(NM).map((t) => `<button class="btn" data-t="${t}" aria-label="Add ${NM[t].toLowerCase()}">${ic(t)}Add</button>`).join('')}</div>`);
+      a.onclick = (e) => { const b = e.target.closest('button'); if (b) add(b.dataset.t); }; s.append(a);
+    }
+    s = sec(`${NM[cur().t]} ${sel + 1}`);
+    s.append(seg(Object.keys(NM).map((t) => [t, ic(t), NM[t]]), () => cur().t, (v) => { cur().t = v; }, '', 'Shape type'));
+    const c = (k, label, min, max, o) => slider(Object.assign({ label, min, max, get: () => cur()[k], set: (v) => { cur()[k] = v; } }, o));
+    if (cur().t === 'poly') s.append(c('n', 'Sides', 3, 12));
+    s.append(c('w', 'Width', 2, 110), c('h', 'Height', 2, 110));
+    if (cur().t !== 'circle') s.append(c('r', 'Corners', 0, 100, { unit: '%' }));
+    s.append(slider({ label: 'Lean', min: -45, max: 45, unit: '°', get: () => -cur().sk || 0, set: (v) => { cur().sk = -v; } }), c('rot', 'Rotate', -180, 180, { unit: '°' }));
+    s.append(row('Repeat', seg([['none', 'Off'], ['radial', 'Ring'], ['row', 'Row'], ['grid', 'Grid']], () => cur().rep, (v) => { cur().rep = v; if (v !== 'none') cur().repN = clamp(cur().repN, 2, 5); }, '', 'Repeat')));
+    if (cur().rep !== 'none') s.append(c('repN', 'Copies', 2, cur().rep === 'grid' ? 5 : cur().rep === 'row' ? 8 : 12));
+    if (cur().rep === 'row' || cur().rep === 'grid') s.append(c('repG', 'Spacing', 40, 250, { unit: '%' }));
+    s = sec('Whole icon');
+    const g = (k, label, min, max, o) => slider(Object.assign({ label, min, max, get: () => S().icon[k], set: (v) => { S().icon[k] = v; } }, o));
+    s.append(row('Mirror', seg([['none', 'Off'], ['x', 'Sides'], ['y', 'Top'], ['xy', 'Both'], ['rot', 'Turn']], () => S().icon.sym, (v) => { S().icon.sym = v; }, '', 'Mirror')));
+    if (S().icon.sym === 'rot') s.append(g('symN', 'Turns', 2, 12));
+    s.append(g('round', 'Soften', 0, 40), g('fRot', 'Rotate', -180, 180, { unit: '°' }));
+    const part = (title, k) => sec(title, sw('', () => S().icon[k], (v) => { S().icon[k] = v ? 1 : 0; commit(); }, `${title} on`));
+    s = part('Cuts', 'cutOn');
+    if (S().icon.cutOn) {
+      s.append(row('Style', seg([['parallel', 'Parallel'], ['radial', 'From centre']], () => S().icon.cutM, (v) => { S().icon.cutM = v; }, '', 'Cut style')), g('cutN', 'Number', 1, 16), g('cutA', 'Angle', 0, 360, { unit: '°' }), g('cutW', 'Width', 0, 40), g('cutP', 'Position', -100, 100));
+      if (S().icon.cutM === 'radial') s.append(g('cutT', 'Taper', 0, 60, { unit: '°' })); else s.append(g('cutG', 'Spacing', 0, 100));
+    }
+    s = part('Contour lines', 'conOn');
+    if (S().icon.conOn) s.append(g('conN', 'Number', 1, 12), g('conW', 'Line', 1, 40), g('conG', 'Gap', 1, 40));
+    panelRef();
   }
+  function add(t) {
+    const n = S().icon.layers, big = n.length ? Math.max(18, n[0].h * 0.4) : 40;
+    n.push(C.layer({ t, w: big, h: big, r: 0, x: 0, y: 0 })); sel = n.length - 1;
+    const ch = C.chain({ ...S().icon, layers: n.slice(0, -1) });
+    if (ch) { const l = n[sel], last = ch[ch.length - 1], foot = Math.max(...n.slice(0, -1).map((q) => q.y * U.pos + q.h * U.size / 2)); l.x = (last.r + (ch[1].l - ch[0].r) + big * U.size / 2) / U.pos; l.y = (foot - big * U.size / 2) / U.pos; }
+    commit();
+  }
+  function del(i) { const n = S().icon.layers; if (n.length < 2) return; n.splice(i, 1); n[0].op = 'union'; sel = clamp(sel > i ? sel - 1 : sel, 0, n.length - 1); commit(); }
 
-  function readHash() {
-    const h = location.hash.slice(1);
-    if (!h) return;
-    const q = new URLSearchParams(h);
-    const p = PRESETS.find((x) => x.id === q.get('preset'));
-    if (p) { basePreset = p; Object.assign(state, clone(p.v)); }
+  function panelName() {
+    let s = sec('Name'); const n = S().name;
+    const inp = html('<input class="nameinput" type="text" maxlength="28" spellcheck="false" aria-label="Name">'); inp.value = n.text;
+    inp.addEventListener('input', () => {
+      const a = n.text, b = inp.value; let i = 0; while (i < a.length && a[i] === b[i]) i++;
+      Object.keys(S().name.nudge).forEach((k) => { if (+k >= i) delete S().name.nudge[k]; });
+      S().name.text = b; draw(); fontRows(); buildVersions();
+    });
+    inp.addEventListener('change', commit); s.append(inp);
+    const sg = seg([['typed', 'As typed'], ['low', 'lower'], ['up', 'UPPER']], () => S().name.cs, (v) => { S().name.cs = v; }, '', 'Letter case'); sg.style.marginTop = '8px'; s.append(sg);
+    s = sec('Font', (() => { const b = html('<button class="btn mini">Add your font</button>'); b.onclick = () => $('fontfile').click(); return b; })());
+    s.append(html('<div class="fonts" id="fonts"></div>')); fontRows();
+    s = sec('Letters');
+    const ws = C.weights(n.font);
+    if (ws.length > 1) s.append(slider({ label: 'Weight', min: ws[0], max: ws[ws.length - 1], step: 100, get: () => C.nearWeight(S().name.font, S().name.w), set: (v) => { S().name.w = C.nearWeight(S().name.font, v); } }));
+    s.append(slider({ label: 'Spacing', min: -10, max: 60, get: () => S().name.track, set: (v) => { S().name.track = v; }, unit: '%' }));
+    s.append(row('Pairs', seg([['font', 'Font', 'Spacing built into the font'], ['even', 'Even', 'Even out the space between letters']], () => S().name.sp, (v) => { S().name.sp = v; S().name.nudge = {}; }, '', 'Letter pairs')));
+  }
+  function fontRows() {
+    const box = $('fonts'); if (!box) return; const n = S().name;
+    box.replaceChildren(...C.families().map((f) => {
+      const w = C.word({ ...n, text: n.text.trim() || 'Name', font: f, w: C.nearWeight(f, n.w), nudge: {}, track: 0, sp: 'font' });
+      const b = html(`<button class="font" aria-pressed="${f === n.font}"><svg viewBox="0 -104 ${Math.max(w.w, 900)} 134" preserveAspectRatio="xMinYMid meet" aria-hidden="true"><path d="${w.d}" fill="#111214"/></svg><span>${esc(f)}</span></button>`);
+      b.onclick = () => { S().name.font = f; S().name.w = C.nearWeight(f, S().name.w); S().name.nudge = {}; commit(); }; return b;
+    }));
+  }
+  $('fontfile').addEventListener('change', async (e) => {
+    const file = e.target.files[0]; e.target.value = ''; if (!file) return;
+    const old = $('fonterr'); if (old) old.remove();
     try {
-      if (q.has('s')) {
-        const o = b64.dec(q.get('s'));
-        if (o && o.f) Object.assign(state, validated(o.f));
-        if (o && /^[0-9a-f]{6}$/i.test(o.fg || '')) state.fg = '#' + o.fg.toLowerCase();
-        if (o && /^[0-9a-f]{6}$/i.test(o.bg || '')) state.bg = '#' + o.bg.toLowerCase();
-        if (o && o.gd != null) state.guides = o.gd ? 1 : 0;
-      } else if (q.has('aT')) {
-        // a v0.2-v0.4 link
-        const v = {};
-        Object.keys(LEGACY).forEach((k) => {
-          if (!q.has(k)) return;
-          const s = q.get(k);
-          v[k] = typeof LEGACY[k] === 'number' ? Number(s) : s;
-        });
-        Object.assign(state, validated(fromLegacy(v)));
-        ['fg', 'bg'].forEach((k) => { if (/^[0-9a-f]{6}$/i.test(q.get(k) || '')) state[k] = '#' + q.get(k).toLowerCase(); });
-        if (q.has('guides')) state.guides = Number(q.get('guides')) ? 1 : 0;
-      }
-    } catch (e) { /* a broken link leaves the current form alone */ }
-    state.sel = Math.min(state.sel, state.layers.length - 1);
+      let nm = file.name.replace(/\.\w+$/, '').slice(0, 40); while (C.families().includes(nm)) nm += ' 2';
+      C.addFont(nm, await file.arrayBuffer()); S().name.font = nm; S().name.w = 400; S().name.nudge = {}; commit();
+    } catch (x) { $('fonts').before(html('<p class="err" id="fonterr">This font file could not be read. Use a TTF, OTF or WOFF file.</p>')); }
+  });
+
+  const R = (x, y, w, h) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="1"/>`;
+  const A = { side: `<svg viewBox="0 0 36 30">${R(3, 9, 12, 12)}${R(18, 12, 15, 6)}</svg>`, stack: `<svg viewBox="0 0 36 30">${R(12, 4, 12, 12)}${R(9, 20, 18, 5)}</svg>`, icon: `<svg viewBox="0 0 36 30">${R(11, 8, 14, 14)}</svg>`, name: `<svg viewBox="0 0 36 30">${R(5, 11, 26, 8)}</svg>`, all: `<svg viewBox="0 0 36 30">${R(6, 4, 11, 10)}${R(19, 4, 11, 10)}${R(6, 16, 11, 10)}${R(19, 16, 11, 10)}</svg>`, free: `<svg viewBox="0 0 36 30">${R(5, 11, 13, 13)}${R(19, 5, 12, 5)}</svg>` };
+  function panelLogo() {
+    const g = S().logo, a = g.arr; let s = sec('Layout');
+    s.append(seg([['all', A.all, 'All layouts'], ['side', A.side, 'Side by side'], ['stack', A.stack, 'Stacked'], ['free', A.free, 'Place freely'], ['icon', A.icon, 'Icon only'], ['name', A.name, 'Name only']], () => S().logo.arr, (v) => { S().logo.arr = v; }, 'tall', 'Layout'));
+    s = sec('Spacing');
+    const x = (label, min, max, get, set) => slider({ label, min, max, step: 0.01, d: 2, unit: 'X', free: 1, get, set });
+    if (a === 'side' || a === 'stack' || a === 'free') s.append(x('Name size', 0.08, 1.6, () => (S().logo.arr === 'stack' ? C.stackSize(S().logo, C.word(S().name)) : cfg().size), (v) => { cfg().size = v; }));
+    if (a === 'side' || a === 'stack') {
+      s.append(x('Gap', 0, 1.5, () => cfg().gap, (v) => { cfg().gap = v; }));
+      const sg = seg(a === 'side' ? [['a', 'Top'], ['b', 'Middle'], ['v', 'Visual', 'Line up by visual weight'], ['c', 'Bottom']] : [['a', 'Left'], ['b', 'Centre'], ['v', 'Visual', 'Line up by visual weight'], ['c', 'Right']], () => cfg().al, (v) => { cfg().al = v; }, '', 'Line up'); s.append(sg); sg.style.margin = '4px 0';
+    }
+    if (a === 'free') s.append(slider({ label: 'Across', min: -3, max: 5, step: 0.01, d: 2, unit: 'X', get: () => cfg().x, set: (v) => { cfg().x = v; } }), slider({ label: 'Down', min: -2, max: 3, step: 0.01, d: 2, unit: 'X', get: () => cfg().y, set: (v) => { cfg().y = v; } }));
+    s.append(slider({ label: 'Clear space', min: 0, max: 1.5, step: 0.05, d: 2, unit: 'X', get: () => S().logo.clear, set: (v) => { S().logo.clear = v; } }));
+    s.append(row('Based on', seg([['icon', 'Icon shape'], ['even', 'Even']], () => S().logo.sides, (v) => { S().logo.sides = v; }, '', 'Clear space based on')));
+    panelColour();
+    s = sec('Smallest size'); const mn = html('<div class="minis"></div>'), sm = html('<div class="small"></div>'); s.append(mn, sm);
+    let t = 0, was = '';
+    binds.push(() => {
+      const l = C.lockup(S()), r = l.ink.w / l.ink.h, key = JSON.stringify([S().icon, S().name, S().logo, S().col]); if (key === was) return; was = key;
+      sm.style.background = S().col.bg; clearTimeout(t);
+      t = setTimeout(() => { const m = C.minimum(S()); mn.innerHTML = `<span>Screen</span><b>${m.px} px high</b><span>Print</span><b>${num(m.mm, 1)} mm high</b>`; sm.innerHTML = [1, 1.6, 2.6].map((q) => Math.min(m.px * q, 230 / r, 90)).map((h) => C.svg(S(), { attrs: ` height="${f1(h)}" width="${f1(h * r)}" style="flex:none"` })).join(''); }, 180);
+      sm.classList.toggle('col', r > 2.2);
+    });
+  }
+  function buildPanel() { const y = panel.scrollTop; binds = []; panel.replaceChildren(); ({ icon: panelIcon, name: panelName, logo: panelLogo }[tab])(); panel.scrollTop = y; }
+  function syncPanel() { binds.forEach((b) => b()); }
+
+  /* ------------------------------------------------------------ canvas tools */
+  function buildTools() {
+    const t = $('tools'); t.replaceChildren(sw('Measurements', () => ui.dims, (v) => { ui.dims = v; }));
+    t.append(sw('Blueprint', () => ui.blue, (v) => { ui.blue = v; }));
+    if (tab === 'icon') {
+      t.append(sw('Grid', () => ui.grid.on, (v) => { ui.grid.on = v; }));
+      const p = html(`<button class="pick" aria-haspopup="dialog">${gicon(ui.grid.id)}<span>${C.gridById(ui.grid.id).name}</span></button>`); p.onclick = (e) => { e.stopPropagation(); gridMenu(p); }; t.append(p);
+      t.append(sw('Snap', () => ui.snap, (v) => { ui.snap = v; }));
+      const x = html(`<select aria-label="What X stands for">${[['h', 'X = icon height'], ['w', 'X = icon width'], ['s', 'X = shape 1 height']].map((o) => `<option value="${o[0]}"${ui.x === o[0] ? ' selected' : ''}>${o[1]}</option>`).join('')}</select>`); x.onchange = () => { ui.x = x.value; draw(); }; t.append(x);
+    }
+    if (tab === 'logo') t.append(sw('Clear space', () => ui.clear, (v) => { ui.clear = v; }));
+    if (tab === 'name' && Object.values(S().name.nudge).some((v) => v)) { const b = html('<button class="pick">Reset letter gaps</button>'); b.onclick = () => { S().name.nudge = {}; commit(); }; t.append(b); }
+  }
+  function gicon(id) { const g = C.gridById(id), r = g.f(g.fixed ? 1 : ['ray', 'web', 'flower', 'star', 'poly'].includes(id) ? 8 : ['ring', 'nest'].includes(id) ? 6 : id === 'half' ? 8 : 3, 1), z = id === 'gold' ? 1.66 : id === 'silver' ? 1.46 : 1.06; return `<svg class="g" viewBox="${-z / 2} ${-z / 2} ${z} ${z}" width="100%" height="100%" aria-hidden="true"><path d="${r.d}" fill="none" stroke="currentColor" vector-effect="non-scaling-stroke"/></svg>`; }
+  const gm = $('gridmenu');
+  function gridMenu(anchor) {
+    if (!gm.hidden) { gm.hidden = true; return; }
+    const fill = () => {
+      const bs = []; gm.replaceChildren();
+      C.GRIDS.forEach((s) => { gm.append(html(`<h3>${s.g}</h3>`)); const r = html('<div class="gs"></div>'); s.items.forEach((i) => { const b = html(`<button title="${i.name}" aria-label="${i.name}" aria-pressed="${ui.grid.id === i.id}">${gicon(i.id)}</button>`); b.onclick = () => { ui.grid.id = i.id; ui.grid.on = true; if (['ray', 'web', 'flower', 'star', 'poly'].includes(i.id) && ui.grid.n < 5) ui.grid.n = 8; buildTools(); fill(); draw(); }; r.append(b); }); gm.append(r); });
+      const st = html('<div class="set"></div>'); gm.append(st);
+      const g = C.gridById(ui.grid.id);
+      if (!g.fixed) st.append(slider({ label: 'Divisions', min: 2, max: 16, binds: bs, get: () => ui.grid.n, set: (v) => { ui.grid.n = v; bs.forEach((b) => b()); } }));
+      st.append(slider({ label: 'Rotate', min: -90, max: 90, unit: '°', binds: bs, get: () => ui.grid.rot, set: (v) => { ui.grid.rot = v; bs.forEach((b) => b()); } }));
+      if (g.tile) st.append(row('Cover', seg([['1', 'Canvas'], ['0', 'Icon']], () => (ui.grid.fill ? '1' : '0'), (v) => { ui.grid.fill = v === '1'; fill(); draw(); })));
+    };
+    fill(); gm.hidden = false;
+    const r = anchor.getBoundingClientRect(); gm.style.left = clamp(r.left - 12, 8, Math.max(8, innerWidth - 304)) + 'px'; gm.style.bottom = innerHeight - r.top + 14 + 'px'; gm.style.top = 'auto';
   }
 
-  /* ------------------------------------------------------------------ boot */
+  /* ------------------------------------------------------------ versions and variations */
+  function buildVersions() {
+    $('vlist').replaceChildren(...doc.v.map((v, i) => {
+      const d = html(`<div class="ver" aria-current="${i === doc.a}"><button class="t" aria-label="Version ${i + 1}" style="background:${v.col.bg}">${C.svg(v, { attrs: ' style="padding:16px"' })}</button>${doc.v.length > 1 ? `<button class="x" aria-label="Delete version ${i + 1}">${XI}</button>` : ''}</div>`);
+      d.querySelector('.t').onclick = () => { doc.a = i; sel = 0; ui.board = false; commit(); };
+      const x = d.querySelector('.x'); if (x) x.onclick = () => { doc.v.splice(i, 1); if (doc.a > i || doc.a >= doc.v.length) doc.a = Math.max(0, doc.a - 1); sel = 0; commit(); };
+      return d;
+    }));
+  }
+  function board() {
+    const b = $('board'); b.hidden = !ui.board; $('tools').hidden = ui.board; if (!ui.board) return;
+    b.replaceChildren(html('<div class="bhead"><h2>Variations</h2><button class="btn" data-a="more">Show others</button><button class="btn" data-a="back">Back to canvas</button></div>'));
+    b.querySelector('[data-a=back]').onclick = () => { ui.board = false; board(); draw(); };
+    b.querySelector('[data-a=more]').onclick = board;
+    const g = html('<div class="cards"></div>'); b.append(g);
+    const card = (icon, label, fn) => { const s = C.clone(S()); s.icon = icon; const c = html(`<button class="card" style="background:${s.col.bg}" aria-label="${label || 'Use this variation'}">${C.svg(s, { arr: tab === 'icon' || ['name', 'all'].includes(s.logo.arr) ? (s.logo.arr === 'all' ? 'side' : 'icon') : s.logo.arr, attrs: ` style="padding:${tab === 'icon' ? 24 : 16}%"` })}${label ? `<span>${label}</span>` : ''}</button>`); c.onclick = fn; g.append(c); };
+    card(S().icon, 'Yours', () => { ui.board = false; board(); draw(); });
+    C.variations(S().icon, 5).forEach((v) => card(v, '', () => { const s = C.clone(S()); s.icon = v; doc.v.splice(doc.a + 1, 0, s); doc.a++; sel = 0; ui.board = false; commit(); }));
+  }
+  $('vary').onclick = () => { ui.board = true; closeEdit(); board(); };
 
-  buildPanel();
-  readHash();
-  sync();
-  render(false);
+  /* ------------------------------------------------------------ download */
+  const dl = $('dl'), dm = $('dl-menu');
+  const slug = () => (S().name.text.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'logo');
+  function save(blob, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); }
+  function png(src, name) {
+    const l = src.match(/viewBox="([^"]+)"/)[1].split(' ').map(Number), k = 2048 / Math.max(l[2], l[3]), w = Math.round(l[2] * k), h = Math.round(l[3] * k), im = new Image();
+    im.onload = () => { const c = document.createElement('canvas'); c.width = w; c.height = h; c.getContext('2d').drawImage(im, 0, 0, w, h); c.toBlob((b) => save(b, name)); };
+    im.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(src.replace('<svg ', `<svg width="${w}" height="${h}" `));
+  }
+  function drawing() {             // the canvas as shown, with measurements, without the editing handles
+    const c = cv.cloneNode(true), bg = S().col.bg; c.querySelectorAll('[data-handle],.hit,.tile,image,[stroke="#1a5cff"]:not(pattern line)').forEach((n) => n.remove());
+    c.querySelectorAll('.dim rect').forEach((n) => { n.setAttribute('fill', bg); n.setAttribute('rx', 4); }); c.querySelectorAll('text').forEach((n) => n.setAttribute('font-family', 'Geist, Helvetica, Arial, sans-serif'));
+    c.querySelectorAll('[class]').forEach((n) => n.removeAttribute('class'));
+    c.setAttribute('xmlns', 'http://www.w3.org/2000/svg'); c.setAttribute('viewBox', `0 0 ${view.w} ${view.h}`); c.setAttribute('width', view.w); c.setAttribute('height', view.h); c.removeAttribute('id'); c.setAttribute('style', `color:${dark(bg) ? '#ffffff' : '#111214'}`);
+    return new XMLSerializer().serializeToString(c).replace(/(<svg[^>]*>)/, `$1<rect width="100%" height="100%" fill="${bg}"/>`);
+  }
+  const closeMenus = () => { dm.hidden = true; dl.setAttribute('aria-expanded', 'false'); gm.hidden = true; };
+  dl.onclick = (e) => {
+    e.stopPropagation(); const open = dm.hidden; closeMenus(); if (!open) return;
+    const la = S().logo.arr, main = ['icon', 'name', 'all'].includes(la) ? 'side' : la;
+    dm.replaceChildren(...[['Logo', main, 'SVG'], ['Logo', main, 'PNG'], ['Stacked logo', 'stack', 'SVG'], ['Icon', 'icon', 'SVG'], ['Icon', 'icon', 'PNG'], ['Name', 'name', 'SVG'], ['Drawing on canvas', '', 'SVG']].filter((q) => !(q[1] === 'stack' && q[0] !== 'Logo' && main === 'stack')).map(([t, arr, x]) => {
+      const b = html(`<button class="mi" role="menuitem"><span>${t}</span><span>${x}</span></button>`);
+      b.onclick = () => { closeMenus(); if (!arr) return save(new Blob([drawing()], { type: 'image/svg+xml' }), slug() + '-drawing.svg'); const src = C.svg(S(), ui.dlbg ? { arr, bg: 1 } : { arr }), n = `${slug()}-${t.toLowerCase().replace(' ', '-')}.${x.toLowerCase()}`; if (x === 'SVG') save(new Blob([src], { type: 'image/svg+xml' }), n); else png(src, n); }; return b;
+    }));
+    const bs = sw('Background', () => ui.dlbg, (v) => { ui.dlbg = v; }); bs.classList.add('dlbg'); bs.addEventListener('click', (q) => q.stopPropagation()); dm.prepend(bs);
+    dm.hidden = false; dl.setAttribute('aria-expanded', 'true');
+  };
+  gm.addEventListener('click', (e) => e.stopPropagation());
+  document.addEventListener('click', closeMenus);
 
-  // Desktop layout never scrolls the page itself (the panel scrolls). If anything does, put it back.
-  window.addEventListener('scroll', () => {
-    if ((window.scrollX || window.scrollY) && getComputedStyle(document.body).overflow === 'hidden') window.scrollTo(0, 0);
+  /* ------------------------------------------------------------ colour shuffle */
+  const shuf = { kind: 'any', lock: {}, sets: [], i: -1 };
+  function shuffle() { shuf.sets.splice(shuf.i + 1); shuf.sets.push(C.combos(shuf.kind, shuf.lock, S().col, 8)); if (shuf.sets.length > 30) shuf.sets.shift(); shuf.i = shuf.sets.length - 1; }
+  const LK = (on) => `<svg class="ic" viewBox="0 0 16 16"><rect x="3" y="7" width="10" height="7" rx="1.5"${on ? ' fill="currentColor"' : ''}/><path d="${on ? 'M5.2 7V5a2.8 2.8 0 0 1 5.6 0v2' : 'M5.2 7V4.6a2.8 2.8 0 0 1 5.4-1'}"/></svg>`;
+  function panelColour() {
+    const s = sec('Colour');
+    [['bg', 'Background'], ['icon', 'Icon'], ['name', 'Name']].forEach(([k, label]) => {
+      const f = html(`<div class="f col"><span>${label}</span><input type="color" aria-label="${label} colour"><input type="text" maxlength="7" aria-label="${label} hex"><button class="lock" aria-pressed="${!!shuf.lock[k]}" aria-label="Keep ${label.toLowerCase()} colour when shuffling" title="Keep this colour when shuffling">${LK(shuf.lock[k])}</button></div>`), [p, t] = f.querySelectorAll('input'), lk = f.querySelector('.lock');
+      p.oninput = () => { S().col[k] = p.value; draw(); }; p.onchange = commit;
+      t.onchange = () => { let v = t.value.trim().replace('#', '').toLowerCase(); if (/^[0-9a-f]{3}$/.test(v)) v = v.replace(/./g, '$&$&'); if (/^[0-9a-f]{6}$/.test(v)) { S().col[k] = '#' + v; commit(); } draw(); };
+      lk.onclick = () => { shuf.lock[k] = !shuf.lock[k]; lk.setAttribute('aria-pressed', String(!!shuf.lock[k])); lk.innerHTML = LK(shuf.lock[k]); };
+      const b = () => { p.value = S().col[k]; if (document.activeElement !== t) t.value = S().col[k].slice(1).toUpperCase(); }; binds.push(b); b(); s.append(f);
+    });
+    const bar = html(`<div class="shuf"><select aria-label="Background type">${[['any', 'Any'], ['white', 'White'], ['pale', 'Pale'], ['vivid', 'Vivid'], ['dark', 'Dark']].map((o) => `<option value="${o[0]}"${shuf.kind === o[0] ? ' selected' : ''}>${o[1]}</option>`).join('')}</select><button class="btn" data-a="go">Shuffle</button><button class="ib" data-a="-1" aria-label="Previous colours"><svg viewBox="0 0 16 16"><path d="m10 3-5 5 5 5"/></svg></button><button class="ib" data-a="1" aria-label="Next colours"><svg viewBox="0 0 16 16"><path d="m6 3 5 5-5 5"/></svg></button></div>`), grid = html('<div class="cols"></div>');
+    const fill = () => {
+      const set = shuf.sets[shuf.i] || [];
+      grid.replaceChildren(...set.map((c, i) => { const b = html(`<button style="background:${c.bg}" aria-label="Colour set ${i + 1}">${C.svg(S(), { col: c })}</button>`); b.onclick = () => { S().col = { ...c }; commit(); }; return b; }));
+      if (!set.length) grid.append(html('<p class="err">No readable match with these colours locked. Unlock one and shuffle again.</p>'));
+      bar.querySelector('[data-a="-1"]').disabled = shuf.i <= 0; bar.querySelector('[data-a="1"]').disabled = shuf.i >= shuf.sets.length - 1;
+    };
+    bar.querySelector('select').onchange = (e) => { shuf.kind = e.target.value; shuffle(); fill(); };
+    bar.onclick = (e) => { const a = e.target.closest('[data-a]'); if (!a) return; if (a.dataset.a === 'go') shuffle(); else shuf.i += +a.dataset.a; fill(); };
+    if (shuf.i < 0) shuffle();
+    s.append(bar, grid); fill();
+    s.append(html('<button class="btn wide">Black on white</button>')); s.lastChild.onclick = () => { S().col = { bg: '#ffffff', icon: '#111214', name: '#111214' }; commit(); };
+  }
+
+  /* ------------------------------------------------------------ links and storage */
+  const b64 = {
+    enc: (o) => { let s = ''; new TextEncoder().encode(JSON.stringify(o)).forEach((c) => { s += String.fromCharCode(c); }); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); },
+    dec: (s) => JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0)))),
+  };
+  const tidy = (v) => JSON.parse(JSON.stringify(v, (k, x) => (typeof x === 'number' ? Math.round(x * 1000) / 1000 : x)));
+  const STORE = 'formlab.v6', TABS = ['icon', 'name', 'logo'];
+  let hashT = 0;
+  const link = () => '#t=' + tab + '&s=' + b64.enc({ v: 6, d: tidy(S()) });
+  function remember() {
+    clearTimeout(hashT);
+    hashT = setTimeout(() => {
+      if (!embed) history.replaceState(null, '', link());
+      try { localStorage.setItem(STORE, JSON.stringify({ v: doc.v.map(tidy), a: doc.a })); } catch (e) { /* storage off or full: the link still works */ }
+    }, 200);
+  }
+  // Reads links from this version and from every earlier one.
+  function readLink() {
+    const q = new URLSearchParams(location.hash.slice(1)); let v = null;
+    if (TABS.includes(q.get('t'))) tab = q.get('t');
+    const hx = (c) => (/^[0-9a-f]{6}$/i.test(c || '') ? '#' + c.toLowerCase() : null);
+    const old = (icon, fg, bg) => { const n = C.fresh(); n.icon = C.cleanIcon(icon); n.logo.arr = 'icon'; if (hx(fg)) n.col.icon = n.col.name = hx(fg); if (hx(bg)) n.col.bg = hx(bg); return n; };
+    try {
+      if (q.has('s')) { const o = b64.dec(q.get('s')); v = o.v === 6 ? C.clean(o.d) : o.f ? old(o.f, o.fg, o.bg) : null; }
+      else if (q.has('aT')) { const l = {}; Object.keys(C.LEGACY).forEach((k) => { if (q.has(k)) l[k] = typeof C.LEGACY[k] === 'number' ? Number(q.get(k)) : q.get(k); }); v = old(C.fromLegacy(l), q.get('fg'), q.get('bg')); }
+      else if (q.has('preset')) { const p = C.STARTS.find((x) => x.name.toLowerCase() === (q.get('preset') === 'minimal' ? 'quarter' : q.get('preset'))); if (p) v = old(p.v); }
+    } catch (e) { /* a broken link opens the normal page */ }
+    return v;
+  }
+  function restore() {
+    try { const o = JSON.parse(localStorage.getItem(STORE) || 'null'); if (o && Array.isArray(o.v) && o.v.length) { doc.v = o.v.slice(0, 40).map(C.clean); doc.a = clamp(o.a | 0, 0, doc.v.length - 1); } } catch (e) { /* unreadable: start fresh */ }
+  }
+  function openLink() {
+    const v = readLink(); if (!v) return;
+    const j = JSON.stringify(tidy(v)), at = doc.v.findIndex((x) => JSON.stringify(tidy(x)) === j);
+    if (at >= 0) doc.a = at; else if (doc.v.length === 1 && JSON.stringify(doc.v[0]) === JSON.stringify(C.fresh())) doc.v[0] = v; else { doc.v.push(v); doc.a = doc.v.length - 1; }
+    sel = 0;
+  }
+  function oldSaved() {
+    try {
+      const a = JSON.parse(localStorage.getItem('formlab.saved.v2') || 'null');
+      if (a) return a.filter((x) => x && x.v).map((x) => ({ name: String(x.name || 'Saved'), v: C.cleanIcon(x.v) }));
+      return (JSON.parse(localStorage.getItem('formlab.saved.v1') || '[]') || []).filter((x) => x && x.v).map((x) => ({ name: String(x.name || 'Saved'), v: C.cleanIcon(C.fromLegacy(x.v)) }));
+    } catch (e) { return []; }
+  }
+  $('share').onclick = async () => {
+    const u = location.origin + location.pathname + link(), b = $('share'), say = (t) => { b.textContent = t; setTimeout(() => { b.textContent = 'Copy link'; }, 1600); };
+    try { await navigator.clipboard.writeText(u); say('Link copied'); } catch (e) { history.replaceState(null, '', link()); say('Copy it from the address bar'); }
+  };
+
+  /* ------------------------------------------------------------ tracing image */
+  const ref = { url: '', o: 40, s: 100, w: 1, h: 1 };
+  $('reffile').addEventListener('change', (e) => {
+    const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+    const im = new Image(), url = URL.createObjectURL(f);
+    im.onload = () => { if (ref.url) URL.revokeObjectURL(ref.url); Object.assign(ref, { url, w: im.naturalWidth, h: im.naturalHeight, s: 100, o: 40, bad: '' }); all(); };
+    im.onerror = () => { URL.revokeObjectURL(url); ref.bad = 'This image could not be opened. Use a PNG, JPG, WebP or SVG file.'; all(); };
+    im.src = url;
   });
+  function panelRef() {
+    const b = html(`<button class="btn mini">${ref.url ? 'Remove' : 'Add image'}</button>`); b.onclick = () => { if (ref.url) { URL.revokeObjectURL(ref.url); ref.url = ''; all(); } else $('reffile').click(); };
+    const s = sec('Tracing image', b); if (ref.bad && !ref.url) s.append(html(`<p class="err">${ref.bad}</p>`));
+    if (ref.url) s.append(slider({ label: 'Opacity', min: 5, max: 100, unit: '%', get: () => ref.o, set: (v) => { ref.o = v; } }), slider({ label: 'Size', min: 20, max: 250, unit: '%', get: () => ref.s, set: (v) => { ref.s = v; } }));
+  }
+  function drawRef() { if (!ref.url) return ''; const k = 800 / Math.max(ref.w, ref.h) * ref.s / 100, w = ref.w * k, h = ref.h * k; return `<image href="${ref.url}" x="${-w / 2}" y="${-h / 2}" width="${w}" height="${h}" transform="${T()}" opacity="${ref.o / 100}" pointer-events="none"/>`; }
 
-  window.addEventListener('hashchange', () => { readHash(); sync(); changed(); });
-  $('reset').addEventListener('click', () => { pushUndo(); userAct(); applyPreset(basePreset); });
-  $('copy').addEventListener('click', copySVG);
-  $('download').addEventListener('click', downloadSVG);
-  $('randomize').addEventListener('click', () => { pushUndo(); userAct(); randomize(); });
+  /* ------------------------------------------------------------ present: the icon builds up, then the logo */
+  const pr = { on: false, t: 0 }, ps = $('present-stage');
+  function present(on) {
+    pr.on = on; clearTimeout(pr.t); ps.hidden = !on; if (!on) { if (document.fullscreenElement) document.exitFullscreen(); $('present').focus(); draw(); return; }
+    if (ps.requestFullscreen) ps.requestFullscreen().catch(() => {});
+    ps.focus(); let vi = doc.a;
+    const run = () => {
+      const s = doc.v[vi % doc.v.length], ic = s.icon, full = C.compose(ic), fr = { frame: { cx: full.frame.cx, cy: full.frame.cy, k: full.frame.k } }, fg = dark(s.col.bg) ? '#ffffff' : '#111214', steps = [];
+      const outline = (n) => full.layers.slice(0, n).map((l) => [l.d].concat(l.copies.map((c) => c.d)).map((d) => `<path d="${d}" fill="none" stroke="${fg}" stroke-opacity=".5" stroke-dasharray="7 5" vector-effect="non-scaling-stroke"/>`).join('')).join('');
+      const fr1 = (d, n) => `<svg viewBox="-520 -520 1040 1040">${`<path d="${d}" fill="${s.col.icon}" fill-rule="evenodd"/>`}${outline(n)}</svg>`;
+      ic.layers.forEach((_, i) => steps.push([fr1(C.compose(ic, { ...fr, stop: i }).d, i + 1), 850]));
+      [['sym', ic.sym !== 'none'], ['round', ic.round > 0], ['contour', ic.conOn]].forEach(([k, on2]) => { if (on2) steps.push([fr1(C.compose(ic, { ...fr, stop: k }).d, ic.layers.length), 850]); });
+      steps.push([fr1(full.d, 0), 1100], [C.svg(s, { attrs: ' class="whole"' }), 3000]);
+      ps.style.background = s.col.bg; let i = 0;
+      const next = () => { if (!pr.on) return; if (i >= steps.length) { vi++; return run(); } ps.firstElementChild.innerHTML = steps[i][0]; pr.t = setTimeout(next, steps[i++][1]); };
+      next();
+    };
+    run();
+  }
+  $('present').onclick = () => { closeEdit(); present(true); };
+  ps.onclick = () => present(false);
+  document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && pr.on) present(false); });
 
-  // Drag layers on the canvas.
-  $('canvas').addEventListener('pointerdown', onDown);
-  $('canvas').addEventListener('pointermove', onMove);
-  $('canvas').addEventListener('pointerup', onUp);
-  $('canvas').addEventListener('pointercancel', onUp);
-
+  /* ------------------------------------------------------------ shell */
+  function setTab(t) { tab = t; ui.board = false; closeEdit(); panel.scrollTop = 0; all(); }
+  document.querySelector('.tabs').onclick = (e) => { const b = e.target.closest('button'); if (b) setTab(b.dataset.tab); };
+  $('undo').onclick = () => go(-1); $('redo').onclick = () => go(1);
   document.addEventListener('keydown', (e) => {
-    const t = e.target;
-    if (t && (t.type === 'color' || t.type === 'text' || t.tagName === 'TEXTAREA')) return;
-    const mod = e.ctrlKey || e.metaKey;
-    const key = e.key.toLowerCase();
-    if (mod && key === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
-    if (mod && key === 'y') { e.preventDefault(); redo(); return; }
-    if (mod || e.altKey || document.body.classList.contains('present')) return;
-    if (key === 'g') { state.guides = state.guides ? 0 : 1; sync(); changed(); return; }
-    if (!hasSelection) return;
-    if (e.key === 'Escape') { hasSelection = false; render(); return; }
-    if (t && t.tagName === 'INPUT') return;          // arrows belong to the focused control
-    if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); deleteLayer(state.sel); return; }
-    const st = e.shiftKey ? 5 : 1;
-    const mv = { ArrowLeft: [-st, 0], ArrowRight: [st, 0], ArrowUp: [0, -st], ArrowDown: [0, st] }[e.key];
-    if (mv) { e.preventDefault(); nudge(mv[0], mv[1]); }
+    const typing = /INPUT|SELECT|TEXTAREA/.test(e.target.tagName) && e.target.type !== 'range' && e.target.type !== 'checkbox', k = e.key.toLowerCase();
+    if (pr.on) { if (e.key === 'Escape') present(false); return; }
+    if (e.key === 'Escape') { closeMenus(); if (ui.board) { ui.board = false; board(); draw(); } }
+    if (typing) return;
+    if ((e.ctrlKey || e.metaKey) && k === 'z') { e.preventDefault(); return go(e.shiftKey ? 1 : -1); }
+    if ((e.ctrlKey || e.metaKey) && k === 'y') { e.preventDefault(); return go(1); }
+    if (tab !== 'icon' || ui.board || e.target.type === 'range') return;
+    if ((e.ctrlKey || e.metaKey) && k === 'd') { e.preventDefault(); if (S().icon.layers.length < 6) { const l = C.clone(cur()); l.x += 8; l.y += 8; S().icon.layers.push(l); sel = S().icon.layers.length - 1; commit(); } return; }
+    if (k === 'delete' || k === 'backspace') { e.preventDefault(); return del(sel); }
+    const d = { arrowleft: [-1, 0], arrowright: [1, 0], arrowup: [0, -1], arrowdown: [0, 1] }[k];
+    if (d) { e.preventDefault(); const m = e.shiftKey ? 5 : 0.5; cur().x += d[0] * m; cur().y += d[1] * m; commit(); }
   });
-
-  // Drop an image anywhere on the canvas area to trace over it.
-  const stageEl = document.querySelector('.stage');
-  stageEl.addEventListener('dragover', (e) => {
-    if (!e.dataTransfer || ![...e.dataTransfer.types].includes('Files')) return;
-    e.preventDefault();
-    stageEl.classList.add('dropping');
+  function all() {
+    document.querySelectorAll('[data-tab]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === tab)));
+    $('undo').disabled = hp === 0; $('redo').disabled = hp === hist.length - 1;
+    buildVersions(); buildPanel(); buildTools(); board(); draw(); remember();
+  }
+  const saved = oldSaved();
+  C.loadFont('Geist', 600).then(() => {
+    restore(); openLink(); hist = [JSON.stringify(doc)]; hp = 0;
+    let ft = 0; C.hooks.font = () => { clearTimeout(ft); ft = setTimeout(() => { buildVersions(); fontRows(); board(); draw(); }, 30); };
+    all(); new ResizeObserver(draw).observe(stage);
+    window.addEventListener('hashchange', () => { openLink(); commit(); all(); });
   });
-  stageEl.addEventListener('dragleave', (e) => { if (!stageEl.contains(e.relatedTarget)) stageEl.classList.remove('dropping'); });
-  stageEl.addEventListener('drop', (e) => {
-    e.preventDefault();
-    stageEl.classList.remove('dropping');
-    const f = e.dataTransfer && e.dataTransfer.files[0];
-    if (f) loadRef(f);
-  });
-
-  Object.assign(api, {
-    state, PRESETS, SCHEMES, FORM, LAYER, undo, redo,
-    toSpec, recipe, stages, allForms, fromLegacy, clone, layer, form,
-    draw, render, paint, setFill, sync,
-    applyPreset, transitionTo, stopMotion, randomize,
-    exportMarkup, downloadPNG, status,
-    current: () => basePreset,
-  });
-  window.FormLab = api;
+  window.FormLab = { S, doc: () => doc, setTab, ui, draw, link };
 })();

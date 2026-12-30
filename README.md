@@ -1,14 +1,25 @@
 # Form Lab
 
-A parametric playground for geometric icons. Up to six layered shapes are combined
-with boolean operations, then shaped by symmetry, corner rounding, contour lines and
-cuts. Everything runs in the browser: plain HTML, CSS, JavaScript and SVG, no build step.
+Make a logo from simple shapes. Build an icon, set the name in a font, and arrange
+both with real measurements. Everything runs in the browser: plain HTML, CSS,
+JavaScript and SVG, no build step.
 
 **Use it:** https://builtresearch.ca/form-lab/
 
+## What it does
+
+- **Icon:** up to six shapes, combined, mirrored, repeated, rounded, cut and outlined.
+  Click a measurement and type a new one, as a ratio of the icon height (X).
+  28 construction grids with snapping, a blueprint view, a tracing image, and variations of your icon.
+- **Name:** nine fonts or your own font file, with spacing you can drag letter by letter.
+- **Logo:** side by side, stacked or placed freely, with clear space, smallest size and colour shuffle.
+- **Output:** SVG, PNG, the measured drawing, or a link that opens your logo.
+
+Your work stays in your browser. Links hold the whole logo in the address.
+
 ## Run
 
-Serve the folder and open `index.html` (browsers block the scripts from `file://`):
+Serve the folder and open it (browsers block fonts and scripts from `file://`):
 
 ```
 python -m http.server 8000
@@ -20,21 +31,12 @@ then http://127.0.0.1:8000
 
 | File | What it is |
 |---|---|
-| `geometry.js` | The engine: pure functions from a plain spec to SVG path data (layers → symmetry → round → contour → cut) |
-| `app.js` | Interface: controls, construction drawing, recipe, previews, dragging, undo, export, shareable links |
-| `present.js` | Presentation mode, build animation, cycling between forms |
-| `showcase/showcase.html` | Frame-exact showcase video; `renderAt(t)` drives the real app and engine for recording |
-| `og.jpg` | Social card image for link previews |
-| `vendor/` | Paper.js 0.12.18 and paperjs-offset 2.2.2, both MIT (licences alongside) |
-
-## Rendering the showcase video
-
-Open `showcase/showcase.html?record=1` at exactly 1080 × 1350, call `SHOWCASE.renderAt(i / 30)`
-for each frame and screenshot it, then encode:
-
-```
-ffmpeg -framerate 30 -i f%04d.jpg -c:v libx264 -crf 17 -pix_fmt yuv420p -movflags +faststart out.mp4
-```
+| `geometry.js` | The shape engine: pure functions from a plain spec to SVG path data |
+| `core.js` | Logic: name outlines, logo layout, grids, variations, colour, smallest size |
+| `app.js` | Interface: canvas, panels, versions, links, download, present |
+| `fonts/` | One small Latin font file per weight, with licences. Made by `tools/build_fonts.py` |
+| `vendor/` | Paper.js 0.12.18, paperjs-offset 2.2.2 and opentype.js 1.3.4, all MIT |
+| `showcase/` | Frame-exact launch video, with the v0.5 app it records |
 
 ## Contributing
 
@@ -42,5 +44,6 @@ Bug reports and ideas are welcome in Issues. Pull requests are not being accepte
 
 ## Licence
 
-MIT, see `LICENSE`. © 2026 Built Research Technologies Ltd. The names "Form Lab" and
+MIT, see `LICENSE`. © 2026 Built Research Technologies Ltd. The fonts keep their own
+licence, the SIL Open Font License, in `fonts/`. The names "Form Lab" and
 "Built Research" are not covered by the licence.

@@ -1,89 +1,72 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Form Lab</title>
-  <meta name="description" content="A parametric playground for geometric icons: layered primitives, boolean operations, symmetry, rounding, contour lines and cuts.">
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M2 2H8A6 6 0 1 1 2 8Z' fill='%23111214'/%3E%3C/svg%3E">
-  <link rel="canonical" href="https://builtresearch.ca/form-lab/">
-  <meta property="og:type" content="website">
-  <meta property="og:site_name" content="Built Research">
-  <meta property="og:title" content="Form Lab: build geometric icons from simple shapes">
-  <meta property="og:description" content="Layer shapes, combine them, mirror, round, outline and cut. Free, in the browser, open source.">
-  <meta property="og:url" content="https://builtresearch.ca/form-lab/">
-  <meta property="og:image" content="https://builtresearch.ca/form-lab/og.jpg">
-  <meta property="og:image:width" content="1200">
-  <meta property="og:image:height" content="630">
-  <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="Form Lab: build geometric icons from simple shapes">
-  <meta name="twitter:description" content="Layer shapes, combine them, mirror, round, outline and cut. Free, in the browser, open source.">
-  <meta name="twitter:image" content="https://builtresearch.ca/form-lab/og.jpg">
-  <link rel="stylesheet" href="styles.css?v=0.5.5">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Form Lab: make a logo from simple shapes</title>
+<meta name="description" content="Build an icon from simple shapes, set the name in a font, and arrange both into a logo with real measurements. Free, in the browser, open source.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M2 2H8A6 6 0 1 1 2 8Z' fill='%23111214'/%3E%3C/svg%3E">
+<link rel="canonical" href="https://builtresearch.ca/form-lab/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Built Research">
+<meta property="og:title" content="Form Lab: make a logo from simple shapes">
+<meta property="og:description" content="Build an icon, set the name, arrange the logo. Free, in the browser, open source.">
+<meta property="og:url" content="https://builtresearch.ca/form-lab/">
+<meta property="og:image" content="https://builtresearch.ca/form-lab/og.jpg?v=0.6">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Form Lab: make a logo from simple shapes">
+<meta name="twitter:description" content="Build an icon, set the name, arrange the logo. Free, in the browser, open source.">
+<meta name="twitter:image" content="https://builtresearch.ca/form-lab/og.jpg?v=0.6">
+<link rel="stylesheet" href="styles.css?v=0.6.0">
 </head>
 <body>
-  <header class="bar">
-    <div class="brand">
-      <svg class="brand-mark" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 2H8A6 6 0 1 1 2 8Z"/></svg>
-      <span class="brand-name">Form Lab</span>
-      <span class="brand-ver">v0.5</span>
-      <a class="brand-by" href="https://builtresearch.ca/">by Built Research</a>
+<header class="bar">
+  <div class="brand">
+    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 2H8A6 6 0 1 1 2 8Z"/></svg>
+    <h1>Form Lab</h1>
+    <a class="by" href="https://builtresearch.ca/">by Built Research</a>
+  </div>
+  <nav class="tabs" role="tablist" aria-label="Steps">
+    <button role="tab" data-tab="icon">Icon</button>
+    <button role="tab" data-tab="name">Name</button>
+    <button role="tab" data-tab="logo">Logo</button>
+  </nav>
+  <div class="actions">
+    <button class="ib" id="undo" aria-label="Undo" title="Undo (Ctrl+Z)"><svg viewBox="0 0 16 16"><path d="M6 3 3 6l3 3M3 6h6.5a3.5 3.5 0 0 1 0 7H7"/></svg></button>
+    <button class="ib" id="redo" aria-label="Redo" title="Redo (Ctrl+Shift+Z)"><svg viewBox="0 0 16 16"><path d="m10 3 3 3-3 3M13 6H6.5a3.5 3.5 0 0 0 0 7H9"/></svg></button>
+    <a class="ib" href="https://github.com/built-research/form-lab" target="_blank" rel="noopener" aria-label="Source code on GitHub" title="Source code on GitHub"><svg class="solid" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z"/></svg></a>
+    <button class="btn" id="present">Present</button>
+    <button class="btn" id="share">Copy link</button>
+    <div class="menu-wrap">
+      <button class="btn primary" id="dl" aria-haspopup="menu" aria-expanded="false">Download</button>
+      <div class="menu" id="dl-menu" role="menu" hidden></div>
     </div>
-    <div class="actions">
-      <span class="status" id="status" role="status" aria-live="polite"></span>
-      <button type="button" class="btn" id="randomize" title="Random form">Randomize</button>
-      <button type="button" class="btn" id="present" title="Presentation mode (P)">Present</button>
-      <a class="btn btn-link" id="source" href="https://github.com/built-research/form-lab" target="_blank" rel="noopener" title="Source code on GitHub" aria-label="Source code on GitHub">
-        <svg class="gh-mark" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z"/></svg>
-        <span class="gh-label">GitHub</span>
-      </a>
-      <span class="bar-sep" aria-hidden="true"></span>
-      <button type="button" class="btn" id="reset">Reset</button>
-      <button type="button" class="btn" id="copy">Copy SVG</button>
-      <button type="button" class="btn btn-primary" id="download" aria-label="Download SVG">Download<span class="dl-fmt"> SVG</span></button>
-    </div>
-  </header>
-
-  <main class="lab">
-    <section class="stage" aria-label="Canvas">
-      <div class="stage-inner">
-        <svg id="canvas" viewBox="-500 -500 1000 1000" role="img" aria-labelledby="canvas-title">
-          <title id="canvas-title">Generated form</title>
-          <defs>
-            <clipPath id="clip-form"><path id="clip-form-path" fill-rule="evenodd" clip-rule="evenodd"/></clipPath>
-            <pattern id="hatch-fg" patternUnits="userSpaceOnUse" width="9" height="9" patternTransform="rotate(45)">
-              <line x1="0" y1="0" x2="0" y2="9" stroke-width="1.2"/>
-            </pattern>
-            <pattern id="hatch-bg" patternUnits="userSpaceOnUse" width="9" height="9" patternTransform="rotate(45)">
-              <line x1="0" y1="0" x2="0" y2="9" stroke-width="1.2"/>
-            </pattern>
-          </defs>
-          <rect id="sheet" x="-500" y="-500" width="1000" height="1000"/>
-          <g id="grid" class="layer layer-grid"></g>
-          <path id="form-ghost" fill-rule="evenodd"/>
-          <path id="form" fill-rule="evenodd"/>
-          <image id="ref" preserveAspectRatio="xMidYMid meet" pointer-events="none" style="display:none"/>
-          <g id="guides"></g>
-          <g id="guides-knock" clip-path="url(#clip-form)"></g>
-          <g id="handles"></g>
-        </svg>
-      </div>
-      <div class="recipe-bar">
-        <button type="button" class="play" id="play" aria-pressed="false" title="Play the build">&#9654; Play</button>
-        <ol class="recipe" id="recipe" aria-label="Recipe"></ol>
-        <div class="sizes" id="sizes" title="How it looks at real icon sizes"></div>
-      </div>
-      <p class="caption" id="caption" aria-live="polite"></p>
-      <div class="hint" id="hint" aria-hidden="true"></div>
-    </section>
-
-    <aside class="panel" id="panel" aria-label="Properties"></aside>
-  </main>
-
-  <script src="vendor/paper-core.min.js"></script>
-  <script src="vendor/paperjs-offset.min.js"></script>
-  <script src="geometry.js?v=0.5.5"></script>
-  <script src="app.js?v=0.5.5"></script>
-  <script src="present.js?v=0.5.5"></script>
+  </div>
+</header>
+<main>
+  <aside class="versions" aria-label="Versions">
+    <div id="vlist"></div>
+    <button class="btn wide" id="vary">Variations</button>
+  </aside>
+  <section class="stage" id="stage" aria-label="Canvas">
+    <svg id="cv" role="img" aria-label="Logo drawing"></svg>
+    <div id="board" hidden></div>
+    <div class="tools" id="tools"></div>
+    <input id="edit" aria-label="Measurement" autocomplete="off" hidden>
+  </section>
+  <aside class="panel" id="panel" aria-label="Settings"></aside>
+</main>
+<div class="menu gridmenu" id="gridmenu" hidden></div>
+<input type="file" id="fontfile" accept=".ttf,.otf,.woff" hidden>
+<input type="file" id="reffile" accept="image/*" hidden>
+<div id="present-stage" tabindex="-1" aria-label="Presentation, press Escape to leave" hidden><div></div></div>
+<script src="vendor/paper-core.min.js?v=0.6.0"></script>
+<script src="vendor/paperjs-offset.min.js?v=0.6.0"></script>
+<script src="vendor/opentype.min.js?v=0.6.0"></script>
+<script src="geometry.js?v=0.6.0"></script>
+<script src="core.js?v=0.6.0"></script>
+<script src="app.js?v=0.6.0"></script>
 </body>
 </html>
